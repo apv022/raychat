@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Status bar icon: the bubble with a padlock cut out, one colour as Android requires. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="512" android:viewportHeight="512">
+    <path android:fillColor="#FFFFFF" android:fillType="evenOdd"
+        android:pathData="M256,112c-88,0 -160,58 -160,132 0,42 23,79 60,104l-14,58 66,-34c15,4 31,6 48,6 88,0 160,-60 160,-134s-72,-132 -160,-132z M220,226h72a14,14 0,0 1,14 14v50a14,14 0,0 1,-14 14h-72a14,14 0,0 1,-14 -14v-50a14,14 0,0 1,14 -14z" />
+</vector>

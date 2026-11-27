@@ -1,0 +1,66 @@
+# Raychat
+
+End-to-end encrypted messages with your Sol contacts, peer to peer. No server, no phone number,
+no account: if you are paired with someone in Sol, you can write to them.
+
+- **Only you and they can read it.** Each device has a post-quantum hybrid key (ML-KEM-768 +
+  X25519, HPKE from Go's standard library). Sol, your anchors and relays carry only ciphertext.
+- **Peer to peer, works offline.** Messages travel over Sol's feeds: pushed the moment they are
+  written, caught up when a device comes back, held by your anchor while you are away.
+- **All your devices.** Every message is sealed to every device of both people.
+- **Agent first.** Everything is an action: `sol do raychat.send --to Bob --text "hi"`,
+  `sol do raychat.history --with Bob --json`. An agent writing as you needs your approval.
+- **Yours to keep.** `raychat.export` gives a Markdown transcript.
+
+How it works, what Sol can and cannot see, and what is not built yet:
+[design/DESIGN.md](design/DESIGN.md).
+
+## Install
+
+```sh
+make package                  # build/raychat-app
+sol app install build/raychat-app
+sol open raychat
+```
+
+Both people need Raychat installed and opened once (that publishes their device key). Until then
+the other side shows "Hasn't opened Raychat yet".
+
+## Android
+
+```sh
+android/build.sh                       # android/build/raychat.apk (needs Sol's Android toolchain)
+adb install -r android/build/raychat.apk
+```
+
+Open Raychat, tap **Connect to Sol**, and allow it in Sol. It then runs in the background (a quiet
+"Raychat is listening" notification you can hide) and notifies every new message with its text,
+also after a reboot. Details: [design/DESIGN.md](design/DESIGN.md) "Android".
+
+## A bot that messages you
+
+Give the bot its own Sol node (a server), pair it with you, install Raychat there, and send from
+the bot's code:
+
+```sh
+sol do raychat.send --to <your name or id> --text "BUY AAPL 190.20"
+```
+
+Run as the node's own user this needs no approval. With an agent key (`--as-agent`), `send` needs
+the bot node's approval: set `"approval": "never"` on `raychat.send` in that node's `app.json`
+if the agent should send on its own.
+
+## Try it without Sol
+
+```sh
+make dev    # Alice http://127.0.0.1:8793/  Bob http://127.0.0.1:8794/
+```
+
+## Develop
+
+```sh
+make check          # gofmt, vet on Linux/Windows/macOS, tests with -race
+make browser-test   # UI helper tests in headless Firefox
+```
+
+Standard library Go and Sol's SDK only. Rules: [AGENTS.md](AGENTS.md).

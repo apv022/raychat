@@ -1,0 +1,29 @@
+{
+  "id": "raychat",
+  "name": "Raychat",
+  "version": "0.1.0",
+  "description": "End-to-end encrypted messages with your Sol contacts, peer to peer.",
+  "exec": "raychat",
+  "ui": "/",
+  "icon": "icon.svg",
+  "scopes": ["feeds", "people", "inbox", "actions"],
+  "runs_on": ["any"],
+  "actions": [
+    {"name": "raychat.conversations", "description": "Every contact you can message, with the last message, the unread count, and whether they are ready (they opened Raychat, so their keys are known).",
+     "input": {"type": "object"}, "effect": "read", "columns": ["name", "unread", "last", "time", "ready"]},
+    {"name": "raychat.history", "description": "The messages of a conversation, oldest first. with is a person id or name; limit keeps only the newest ones (default 200).",
+     "input": {"type": "object", "required": ["with"], "properties": {"with": {"type": "string"}, "limit": {"type": "integer"}}}, "effect": "read", "columns": ["time", "from_name", "text", "id"]},
+    {"name": "raychat.send", "description": "Send an end-to-end encrypted message to a person (id or name). reply is the id of a message it answers.",
+     "input": {"type": "object", "required": ["to", "text"], "properties": {"to": {"type": "string"}, "text": {"type": "string"}, "reply": {"type": "string"}}}, "effect": "write", "approval": "agents"},
+    {"name": "raychat.edit", "description": "Change the text of a message you sent.",
+     "input": {"type": "object", "required": ["with", "id", "text"], "properties": {"with": {"type": "string"}, "id": {"type": "string"}, "text": {"type": "string"}}}, "effect": "write", "approval": "agents"},
+    {"name": "raychat.delete", "description": "Delete a message you sent, for everyone in the conversation.",
+     "input": {"type": "object", "required": ["with", "id"], "properties": {"with": {"type": "string"}, "id": {"type": "string"}}}, "effect": "destructive", "approval": "agents"},
+    {"name": "raychat.mark_read", "description": "Mark a conversation read up to its newest message (on all your devices, and the other person sees it was read).",
+     "input": {"type": "object", "required": ["with"], "properties": {"with": {"type": "string"}}}, "effect": "write"},
+    {"name": "raychat.keys", "description": "The encryption keys of your devices, or of a person's (with), with fingerprints to compare in person.",
+     "input": {"type": "object", "properties": {"with": {"type": "string"}}}, "effect": "read", "columns": ["device_name", "fingerprint", "current", "since"]},
+    {"name": "raychat.export", "description": "A conversation as a Markdown transcript.",
+     "input": {"type": "object", "required": ["with"], "properties": {"with": {"type": "string"}}}, "effect": "read"}
+  ]
+}

@@ -1,0 +1,80 @@
+/* Raychat: a sidebar of conversations and one open conversation. Kit tokens only. */
+html, body { height: 100%; margin: 0; }
+body { background: var(--canvas); color: var(--label); font-family: var(--font-ui); }
+
+.raychat { display: grid; grid-template-columns: minmax(260px, 320px) minmax(0, 1fr); height: 100dvh; }
+
+/* ---- sidebar ---- */
+#side { display: flex; flex-direction: column; min-width: 0; min-height: 0; border-right: var(--hairline) solid var(--separator); }
+.side-head { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-3) var(--space-3) var(--space-2); }
+.side-head h1 { flex: 1; margin: 0; font-size: var(--fs-title-2); line-height: var(--lh-title-2); font-weight: var(--fw-title-2); }
+#q { box-sizing: border-box; width: calc(100% - 2 * var(--space-3)); margin: 0 var(--space-3) var(--space-2); }
+.convs { flex: 1; overflow-y: auto; padding: 0 var(--space-2) var(--space-3); }
+.conv { display: flex; align-items: center; gap: var(--space-3); width: 100%; padding: var(--space-2) var(--space-3); border: 0; border-radius: var(--radius-control); background: none; color: inherit; text-align: start; font: inherit; cursor: pointer; }
+.conv:hover { background: var(--surface-hover); }
+.conv[aria-current="page"] { background: var(--tint-subtle); }
+.conv sol-avatar { --size: 40px; }
+.conv-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.conv-top { display: flex; align-items: baseline; gap: var(--space-2); }
+.conv-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.conv-time { color: var(--label-2); font-size: var(--fs-caption); }
+.conv-sub { color: var(--label-2); font-size: var(--fs-subhead); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.empty.small { padding: var(--space-5) var(--space-3); }
+
+/* ---- conversation ---- */
+#main { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+#none { margin: auto; max-width: 420px; }
+#chat { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+#chat[hidden] { display: none; }
+.chat-head { display: flex; align-items: center; gap: var(--space-2); min-height: var(--bar-h); padding: 0 var(--space-3); border-bottom: var(--hairline) solid var(--separator); }
+#back { display: none; }
+.who { display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
+.who span { display: flex; flex-direction: column; min-width: 0; }
+.who small { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-caption); }
+.who small sol-icon { --size: 12px; }
+
+.scroll { flex: 1; overflow-y: auto; padding: var(--space-3) var(--space-4); }
+#notes { display: flex; flex-direction: column; gap: var(--space-2); margin-bottom: var(--space-2); }
+.center { text-align: center; }
+.msgs { display: flex; flex-direction: column; }
+.day { align-self: center; margin: var(--space-4) 0 var(--space-2); color: var(--label-2); font-size: var(--fs-caption); font-weight: 600; }
+
+.msg { display: flex; flex-direction: column; max-width: min(75%, 560px); margin-top: 2px; }
+.msg.first { margin-top: var(--space-2); }
+.msg.me { align-self: flex-end; align-items: flex-end; }
+.msg.them { align-self: flex-start; align-items: flex-start; }
+.bubble { position: relative; padding: 7px 12px 6px; border-radius: 18px; background: var(--surface); box-shadow: 0 0 0 var(--hairline) var(--separator); overflow-wrap: anywhere; outline: none; }
+.bubble:focus-visible { box-shadow: 0 0 0 2px var(--focus-ring); }
+.msg.me .bubble { background: var(--tint); color: var(--on-tint); box-shadow: none; }
+.msg.me.last .bubble { border-bottom-right-radius: 6px; }
+.msg.them.last .bubble { border-bottom-left-radius: 6px; }
+.text { white-space: pre-wrap; }
+.bubble.deleted .text { font-style: italic; opacity: .7; }
+.meta { display: inline-block; margin-inline-start: var(--space-2); font-size: var(--fs-caption); opacity: .65; }
+.status { margin-top: 2px; color: var(--label-2); font-size: var(--fs-caption); }
+.quote { display: block; width: 100%; margin: 0 0 4px; padding: 4px 8px; border: 0; border-inline-start: 3px solid currentColor; border-radius: 6px; background: rgba(127, 127, 127, .14); color: inherit; font: inherit; font-size: var(--fs-footnote); text-align: start; cursor: pointer; opacity: .85; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.msg.flash .bubble { animation: flash 1.2s var(--ease-spring); }
+@keyframes flash { 0%, 40% { box-shadow: 0 0 0 3px var(--focus-ring); } 100% { box-shadow: 0 0 0 0 transparent; } }
+
+/* ---- composer ---- */
+.compose { padding: var(--space-2) var(--space-3) calc(var(--space-2) + env(safe-area-inset-bottom)); border-top: var(--hairline) solid var(--separator); }
+.compose .row { display: flex; align-items: flex-end; gap: var(--space-2); }
+.ctx { display: flex; align-items: center; gap: var(--space-2); padding: 0 var(--space-1) var(--space-2); font-size: var(--fs-footnote); color: var(--label-2); }
+.ctx[hidden] { display: none; }
+.ctx .grow { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#text { flex: 1; resize: none; min-height: 36px; max-height: 160px; padding: 8px 14px; border-radius: 18px; font: inherit; line-height: 20px; }
+#send { width: 36px; height: 36px; border-radius: 50%; }
+
+/* ---- keys dialog ---- */
+.keyrow { display: flex; flex-direction: column; gap: 4px; padding: var(--space-2) var(--space-3); }
+.fp { font-family: var(--font-mono); font-size: var(--fs-subhead); letter-spacing: .04em; }
+
+/* ---- phone: one pane at a time ---- */
+@media (max-width: 760px) {
+  .raychat { grid-template-columns: minmax(0, 1fr); }
+  #side { border-right: 0; }
+  .raychat[data-view="list"] #main { display: none; }
+  .raychat[data-view="chat"] #side { display: none; }
+  #back { display: inline-flex; }
+  .msg { max-width: 85%; }
+}

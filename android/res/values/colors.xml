@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Sol kit's light tokens (canvas, label, label-2, tint), so the native screens and the
+     WebView look like one app. values-night has the dark ones. -->
+<resources>
+    <color name="canvas">#F5F5F7</color>
+    <color name="label">#1D1D1F</color>
+    <color name="label2">#991D1D1F</color>
+    <color name="tint">#E8A100</color>
+    <color name="icon_bg">#F0901F</color>
+</resources>

@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Raychat</title>
+<link rel="stylesheet" href="/kit/tokens.css">
+<link rel="stylesheet" href="/kit/kit.css">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<div id="app" class="raychat" data-view="list">
+  <aside id="side" class="glass" aria-label="Conversations">
+    <header class="side-head">
+      <sol-nav></sol-nav>
+      <h1>Raychat</h1>
+      <button id="mykeys" class="ghost icon-btn" type="button" aria-label="Your encryption keys"><sol-icon name="lock"></sol-icon></button>
+    </header>
+    <input id="q" type="search" placeholder="Search people" aria-label="Search people" autocomplete="off">
+    <div id="convs" class="convs" role="list"></div>
+  </aside>
+  <main id="main" aria-label="Conversation">
+    <div id="none" class="empty"><sol-icon name="send"></sol-icon><h3>No conversation open</h3><p>Pick a contact to write to. Messages are end-to-end encrypted: only you and they can read them.</p></div>
+    <section id="chat" hidden>
+      <header class="toolbar glass chat-head">
+        <button id="back" class="plain" type="button" aria-label="Back to conversations"><sol-icon name="back"></sol-icon></button>
+        <div id="who" class="who grow"></div>
+        <button id="more" class="ghost icon-btn" type="button" aria-label="More"><sol-icon name="more"></sol-icon></button>
+      </header>
+      <div id="scroll" class="scroll">
+        <div id="notes"></div>
+        <div id="msgs" class="msgs" role="log" aria-live="polite"></div>
+      </div>
+      <form id="compose" class="compose glass" autocomplete="off">
+        <div id="ctx" class="ctx" hidden></div>
+        <div class="row">
+          <textarea id="text" rows="1" placeholder="Message" aria-label="Message" enterkeyhint="send"></textarea>
+          <button id="send" class="primary icon-btn" type="submit" aria-label="Send"><sol-icon name="send"></sol-icon></button>
+        </div>
+      </form>
+    </section>
+  </main>
+</div>
+<sol-dialog id="keys" heading="Encryption keys"><div id="keys-body"></div></sol-dialog>
+<script type="module" src="/app.js"></script>
+</body>
+</html>

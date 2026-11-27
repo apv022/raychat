@@ -1,0 +1,466 @@
+package raychat
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/apv022/sol/sdk/go/sol"
+	"github.com/apv022/sol/sdk/go/sol/memsol"
+)
+
+// node is one device running Raychat in a test.
+type node struct {
+	t   *testing.T
+	p   *memsol.Person
+	d   *memsol.Device
+	c   *memsol.Client
+	app *App
+}
+
+func start(t *testing.T, d *memsol.Device, p *memsol.Person, dir string) *node {
+	t.Helper()
+	c := d.Client(AppID)
+	app := New(c, Config{DataDir: dir, Logf: t.Logf})
+	if err := app.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(app.Stop)
+	return &node{t: t, p: p, d: d, c: c, app: app}
+}
+
+// call runs an action through the app's handler as one of the person's own devices.
+func (n *node) call(name string, args any) (map[string]any, string) {
+	n.t.Helper()
+	if args == nil {
+		args = map[string]any{}
+	}
+	body, _ := json.Marshal(args)
+	r := httptest.NewRequest("POST", "/_sol/actions/"+name, bytes.NewReader(body))
+	r.Header.Set("Sol-Person", n.p.ID)
+	r.Header.Set("Sol-Device", n.d.ID)
+	r.Header.Set("Sol-Self", "1")
+	w := httptest.NewRecorder()
+	n.app.Handler().ServeHTTP(w, r)
+	var out map[string]any
+	_ = json.Unmarshal(w.Body.Bytes(), &out)
+	if w.Code != 200 {
+		e, _ := out["error"].(map[string]any)
+		code, _ := e["code"].(string)
+		return out, code
+	}
+	return out, ""
+}
+
+func (n *node) must(name string, args any) map[string]any {
+	n.t.Helper()
+	out, code := n.call(name, args)
+	if code != "" {
+		n.t.Fatalf("%s: %s %v", name, code, out)
+	}
+	return out
+}
+
+func (n *node) history(with string) History {
+	n.t.Helper()
+	out := n.must("raychat.history", map[string]any{"with": with})
+	b, _ := json.Marshal(out)
+	var h History
+	_ = json.Unmarshal(b, &h)
+	return h
+}
+
+func eventually(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	for i := 0; i < 400; i++ {
+		if cond() {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for %s", what)
+}
+
+func pair(t *testing.T) (*memsol.Network, *memsol.Person, *memsol.Person) {
+	net := memsol.New()
+	a, b := net.AddPerson("Alice"), net.AddPerson("Bob")
+	net.Pair(a, b)
+	return net, a, b
+}
+
+// rawBodies is every entry body of a feed, as Sol stores and carries it.
+func rawBodies(t *testing.T, c *memsol.Client, addr string) []byte {
+	t.Helper()
+	es, err := c.Read(context.Background(), addr, 1, 5000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var all []byte
+	for _, e := range es {
+		all = append(all, e.Body...)
+	}
+	return all
+}
+
+func TestConversationEndToEnd(t *testing.T) {
+	_, a, b := pair(t)
+	alice := start(t, a.Devices[0], a, t.TempDir())
+	bob := start(t, b.Devices[0], b, t.TempDir())
+
+	sent := alice.must("raychat.send", map[string]any{"to": "Bob", "text": "hello bob, the code is 4417"})
+	id := sent["message"].(map[string]any)["id"].(string)
+
+	h := bob.history(a.ID)
+	if len(h.Messages) != 1 || h.Messages[0].Text != "hello bob, the code is 4417" || h.Messages[0].Me || h.Unread != 1 {
+		t.Fatalf("bob sees %+v", h)
+	}
+	convs := bob.must("raychat.conversations", nil)["conversations"].([]any)
+	if len(convs) != 1 || convs[0].(map[string]any)["unread"].(float64) != 1 || convs[0].(map[string]any)["ready"] != true {
+		t.Fatalf("bob's conversations %v", convs)
+	}
+
+	bob.must("raychat.send", map[string]any{"to": "alice", "text": "got it", "reply": id})
+	bob.must("raychat.mark_read", map[string]any{"with": "Alice"})
+
+	h = alice.history("Bob")
+	if len(h.Messages) != 2 || h.Messages[1].Text != "got it" || h.Messages[1].Reply != id || h.Unread != 1 {
+		t.Fatalf("alice sees %+v", h)
+	}
+	if h.ReadByThem != id {
+		t.Fatalf("read receipt: %q, want %q", h.ReadByThem, id)
+	}
+	if bob.history("Alice").Unread != 0 {
+		t.Fatal("bob still has unread after mark_read")
+	}
+
+	// Sol only ever holds ciphertext.
+	for _, addr := range []string{sol.Address(a.ID, AppID, "dm."+b.ID), sol.Address(b.ID, AppID, "dm."+a.ID)} {
+		raw := rawBodies(t, alice.c, addr)
+		if len(raw) == 0 {
+			t.Fatalf("no entries in %s", addr)
+		}
+		for _, plain := range []string{"hello", "4417", "got it", `"msg"`, `"read"`, `"reply"`} {
+			if bytes.Contains(raw, []byte(plain)) {
+				t.Fatalf("feed %s holds plaintext %q", addr, plain)
+			}
+		}
+	}
+}
+
+func TestPeerWithoutRaychatIsNotReady(t *testing.T) {
+	_, a, b := pair(t)
+	alice := start(t, a.Devices[0], a, "")
+	if _, code := alice.call("raychat.send", map[string]any{"to": "Bob", "text": "hi"}); code != "unavailable" {
+		t.Fatalf("send to a peer with no keys: %q", code)
+	}
+	convs := alice.must("raychat.conversations", nil)["conversations"].([]any)
+	if convs[0].(map[string]any)["ready"] != false {
+		t.Fatalf("bob shown ready: %v", convs)
+	}
+	// Once Bob opens Raychat, his key reaches Alice and she can write.
+	start(t, b.Devices[0], b, "")
+	alice.must("raychat.send", map[string]any{"to": "Bob", "text": "hi"})
+}
+
+func TestEveryDeviceOfBothReads(t *testing.T) {
+	_, a, b := pair(t)
+	laptop := a.AddDevice("laptop", false)
+	phone := start(t, a.Devices[0], a, "")
+	lap := start(t, laptop, a, "")
+	bob := start(t, b.Devices[0], b, "")
+
+	phone.must("raychat.send", map[string]any{"to": "Bob", "text": "from my phone"})
+	if h := lap.history("Bob"); len(h.Messages) != 1 || !h.Messages[0].Me || h.Messages[0].Text != "from my phone" {
+		t.Fatalf("laptop sees %+v", h)
+	}
+	bob.must("raychat.send", map[string]any{"to": "Alice", "text": "to both"})
+	for _, n := range []*node{phone, lap} {
+		if h := n.history("Bob"); len(h.Messages) != 2 || h.Messages[1].Text != "to both" {
+			t.Fatalf("%s sees %+v", n.d.Name, h)
+		}
+	}
+	// Reading on one device clears unread on the other.
+	lap.must("raychat.mark_read", map[string]any{"with": "Bob"})
+	if phone.history("Bob").Unread != 0 {
+		t.Fatal("read on laptop not seen on phone")
+	}
+
+	// A device added later cannot read what was sealed before it existed, and says so; it reads
+	// everything after.
+	tablet := start(t, a.AddDevice("tablet", false), a, "")
+	h := tablet.history("Bob")
+	if len(h.Messages) != 0 || h.Unreadable < 2 {
+		t.Fatalf("new device: %+v", h)
+	}
+	bob.must("raychat.send", map[string]any{"to": "Alice", "text": "welcome tablet"})
+	if h := tablet.history("Bob"); len(h.Messages) != 1 || h.Messages[0].Text != "welcome tablet" {
+		t.Fatalf("tablet after: %+v", h)
+	}
+	keys := tablet.must("raychat.keys", nil)["keys"].([]any)
+	if len(keys) != 3 {
+		t.Fatalf("alice's keys: %v", keys)
+	}
+}
+
+func TestEditDeleteOnlyOwnMessages(t *testing.T) {
+	_, a, b := pair(t)
+	alice := start(t, a.Devices[0], a, "")
+	bob := start(t, b.Devices[0], b, "")
+	id := alice.must("raychat.send", map[string]any{"to": "Bob", "text": "typo"})["message"].(map[string]any)["id"].(string)
+
+	if _, code := bob.call("raychat.edit", map[string]any{"with": "Alice", "id": id, "text": "hacked"}); code != "forbidden" {
+		t.Fatalf("bob edited alice's message: %q", code)
+	}
+	// Even a hand-made op in Bob's own feed naming Alice's message changes nothing.
+	d, err := bob.app.directory(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, o := range []op{{T: "del", ID: id}, {T: "edit", ID: id, Text: "forged"}} {
+		if _, _, err := bob.app.seal(context.Background(), d, a.ID, o); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if h := alice.history("Bob"); h.Messages[0].Text != "typo" || h.Messages[0].Deleted || h.Messages[0].Edited {
+		t.Fatalf("forged op applied: %+v", h.Messages[0])
+	}
+
+	alice.must("raychat.edit", map[string]any{"with": "Bob", "id": id, "text": "fixed"})
+	if m := bob.history("Alice").Messages[0]; m.Text != "fixed" || !m.Edited {
+		t.Fatalf("edit: %+v", m)
+	}
+	alice.must("raychat.delete", map[string]any{"with": "Bob", "id": id})
+	if m := bob.history("Alice").Messages[0]; !m.Deleted || m.Text != "" {
+		t.Fatalf("delete: %+v", m)
+	}
+	if _, code := alice.call("raychat.edit", map[string]any{"with": "Bob", "id": id, "text": "again"}); code != "conflict" {
+		t.Fatalf("edit after delete: %q", code)
+	}
+}
+
+func TestGarbageInFeedsIsIgnored(t *testing.T) {
+	_, a, b := pair(t)
+	alice := start(t, a.Devices[0], a, "")
+	bob := start(t, b.Devices[0], b, "")
+	ctx := context.Background()
+	// Alice's own Raychat feed, written by something other than her app's code.
+	alice.c.Share(ctx, sol.ShareRequest{Feed: "dm." + b.ID, People: []string{b.ID}})
+	for _, body := range []any{"nope", map[string]any{"v": 1, "id": "x"}, map[string]any{"v": 1, "id": strings.Repeat("a", 26), "n": "AAAA", "ct": "AAAA", "to": []any{map[string]any{"d": b.Devices[0].ID, "kid": "00", "k": "AAAA"}}}} {
+		if _, err := alice.c.Append(ctx, "dm."+b.ID, body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := alice.c.Append(ctx, "keys", map[string]any{"t": "key", "suite": "x", "pub": "AAAA"}); err != nil {
+		t.Fatal(err)
+	}
+	h := bob.history("Alice")
+	if len(h.Messages) != 0 {
+		t.Fatalf("garbage became messages: %+v", h)
+	}
+	alice.must("raychat.send", map[string]any{"to": "Bob", "text": "still works"})
+	if h := bob.history("Alice"); len(h.Messages) != 1 {
+		t.Fatalf("after garbage: %+v", h)
+	}
+}
+
+func TestCallersAndDryRun(t *testing.T) {
+	_, a, b := pair(t)
+	alice := start(t, a.Devices[0], a, "")
+	start(t, b.Devices[0], b, "")
+
+	r := httptest.NewRequest("POST", "/_sol/actions/raychat.history", strings.NewReader(`{"with":"Bob"}`))
+	r.Header.Set("Sol-Person", b.ID)
+	w := httptest.NewRecorder()
+	alice.app.Handler().ServeHTTP(w, r)
+	if w.Code != 403 {
+		t.Fatalf("a peer read my history: %d", w.Code)
+	}
+
+	body, _ := json.Marshal(map[string]any{"to": "Bob", "text": "draft"})
+	r = httptest.NewRequest("POST", "/_sol/actions/raychat.send", bytes.NewReader(body))
+	r.Header.Set("Sol-Self", "1")
+	r.Header.Set("Sol-Dry-Run", "1")
+	w = httptest.NewRecorder()
+	alice.app.Handler().ServeHTTP(w, r)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "dry_run") {
+		t.Fatalf("dry run: %d %s", w.Code, w.Body)
+	}
+	if fs, _ := alice.c.Feeds(context.Background(), a.ID); len(fs) != 1 { // only keys
+		t.Fatalf("dry run wrote: %v", fs)
+	}
+	if _, code := alice.call("raychat.send", map[string]any{"to": "Bob", "text": "   "}); code != "bad_request" {
+		t.Fatalf("blank message: %q", code)
+	}
+	if _, code := alice.call("raychat.send", map[string]any{"to": "Bob", "text": strings.Repeat("x", MaxText+1)}); code != "bad_request" {
+		t.Fatalf("long message: %q", code)
+	}
+	if _, code := alice.call("raychat.send", map[string]any{"to": "Carol", "text": "hi"}); code != "not_found" {
+		t.Fatalf("unknown person: %q", code)
+	}
+}
+
+func TestRestartKeepsKeyAndHistory(t *testing.T) {
+	_, a, b := pair(t)
+	dir := filepath.Join(t.TempDir(), "data")
+	alice := start(t, a.Devices[0], a, dir)
+	bob := start(t, b.Devices[0], b, "")
+	bob.must("raychat.send", map[string]any{"to": "Alice", "text": "before restart"})
+	alice.history("Bob")
+	alice.app.Stop()
+
+	st, err := os.Stat(filepath.Join(dir, "device-key.json"))
+	if err != nil || st.Mode().Perm() != 0o600 {
+		t.Fatalf("key file: %v %v", st, err)
+	}
+	again := start(t, a.Devices[0], a, dir)
+	if h := again.history("Bob"); len(h.Messages) != 1 || h.Messages[0].Text != "before restart" {
+		t.Fatalf("after restart: %+v", h)
+	}
+	es, _ := again.c.Read(context.Background(), sol.Address(a.ID, AppID, "keys"), 1, 100)
+	if len(es) != 1 {
+		t.Fatalf("key republished on restart: %d entries", len(es))
+	}
+}
+
+func TestNoticeWithoutText(t *testing.T) {
+	_, a, b := pair(t)
+	alice := start(t, a.Devices[0], a, "")
+	bob := start(t, b.Devices[0], b, "")
+	notices := func() []memsol.InboxItem {
+		var out []memsol.InboxItem
+		for _, it := range b.Inbox() {
+			if it.Kind == "notice" {
+				out = append(out, it)
+			}
+		}
+		return out
+	}
+	alice.must("raychat.send", map[string]any{"to": "Bob", "text": "secret one"})
+	eventually(t, "a notice", func() bool { return len(notices()) == 1 })
+	alice.must("raychat.send", map[string]any{"to": "Bob", "text": "secret two"})
+	bob.history("Alice")
+	time.Sleep(20 * time.Millisecond)
+	if n := notices(); len(n) != 1 || strings.Contains(n[0].Title+n[0].Body, "secret") || !strings.Contains(n[0].Title, "Alice") {
+		t.Fatalf("notices: %+v", n)
+	}
+	bob.must("raychat.mark_read", map[string]any{"with": "Alice"})
+	alice.must("raychat.send", map[string]any{"to": "Bob", "text": "secret three"})
+	eventually(t, "a second notice after reading", func() bool { return len(notices()) == 2 })
+}
+
+func TestExportMarkdown(t *testing.T) {
+	_, a, b := pair(t)
+	alice := start(t, a.Devices[0], a, "")
+	bob := start(t, b.Devices[0], b, "")
+	alice.must("raychat.send", map[string]any{"to": "Bob", "text": "line one\nline two"})
+	bob.must("raychat.send", map[string]any{"to": "Alice", "text": "ok"})
+	out := alice.must("raychat.export", map[string]any{"with": "Bob"})
+	md := out["markdown"].(string)
+	for _, want := range []string{"# Raychat with Bob", "You: line one\n  line two", "Bob: ok"} {
+		if !strings.Contains(md, want) {
+			t.Fatalf("export lacks %q:\n%s", want, md)
+		}
+	}
+	if out["filename"] != "raychat-bob.md" {
+		t.Fatalf("filename %v", out["filename"])
+	}
+}
+
+func TestManifestActionsAllHandled(t *testing.T) {
+	m, err := sol.ParseManifest(ManifestJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	act := sol.NewActions(m)
+	(&App{}).registerActions(act)
+	if miss := act.Missing(); len(miss) > 0 {
+		t.Fatalf("unhandled: %v", miss)
+	}
+}
+
+// alerts records Config.Notify and Config.Read calls.
+type alerts struct {
+	mu    sync.Mutex
+	got   []Alert
+	reads []string
+}
+
+func (r *alerts) cfg(dir string, t *testing.T) Config {
+	return Config{DataDir: dir, Logf: t.Logf,
+		Notify: func(a Alert) { r.mu.Lock(); r.got = append(r.got, a); r.mu.Unlock() },
+		Read:   func(p string) { r.mu.Lock(); r.reads = append(r.reads, p); r.mu.Unlock() }}
+}
+
+func (r *alerts) texts() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []string
+	for _, a := range r.got {
+		out = append(out, a.Text)
+	}
+	return out
+}
+
+func startCfg(t *testing.T, d *memsol.Device, p *memsol.Person, cfg Config) *node {
+	t.Helper()
+	c := d.Client(AppID)
+	app := New(c, cfg)
+	if err := app.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(app.Stop)
+	return &node{t: t, p: p, d: d, c: c, app: app}
+}
+
+func TestNotifyEveryMessageWithTextAndCatchUp(t *testing.T) {
+	_, a, b := pair(t)
+	dir := t.TempDir()
+	bot := start(t, b.Devices[0], b, "")
+	// History from before Raychat first ran on this phone is not news.
+	start(t, a.Devices[0], a, dir).app.Stop()
+	bot.must("raychat.send", map[string]any{"to": "Alice", "text": "old news"})
+
+	rec := &alerts{}
+	phone := startCfg(t, a.Devices[0], a, rec.cfg(dir, t))
+	if got := rec.texts(); len(got) != 0 {
+		t.Fatalf("first start alerted history: %v", got)
+	}
+	if h := phone.history("Bob"); len(h.Messages) != 1 || h.Messages[0].Text != "old news" {
+		t.Fatalf("history not readable: %+v", h)
+	}
+	bot.must("raychat.send", map[string]any{"to": "Alice", "text": "BUY AAPL 190.20"})
+	bot.must("raychat.send", map[string]any{"to": "Alice", "text": "SELL TSLA 251.00"})
+	eventually(t, "two alerts", func() bool { return len(rec.texts()) == 2 })
+	if got := rec.texts(); got[0] != "BUY AAPL 190.20" || got[1] != "SELL TSLA 251.00" {
+		t.Fatalf("alerts %v", got)
+	}
+	if rec.got[0].Name != "Bob" || rec.got[0].Peer != b.ID {
+		t.Fatalf("alert %+v", rec.got[0])
+	}
+	if n := len(a.Inbox()); n != 0 {
+		t.Fatalf("also posted %d inbox notices", n)
+	}
+	phone.must("raychat.mark_read", map[string]any{"with": "Bob"})
+	eventually(t, "a read callback", func() bool { rec.mu.Lock(); defer rec.mu.Unlock(); return len(rec.reads) > 0 })
+
+	// Messages that arrive while the app is down are alerted when it comes back, once.
+	phone.app.Stop()
+	bot.must("raychat.send", map[string]any{"to": "Alice", "text": "while you were away"})
+	rec2 := &alerts{}
+	startCfg(t, a.Devices[0], a, rec2.cfg(dir, t)).app.Stop()
+	if got := rec2.texts(); len(got) != 1 || got[0] != "while you were away" {
+		t.Fatalf("catch-up: %v", got)
+	}
+	rec3 := &alerts{}
+	startCfg(t, a.Devices[0], a, rec3.cfg(dir, t))
+	if got := rec3.texts(); len(got) != 0 {
+		t.Fatalf("alerted again after restart: %v", got)
+	}
+}
