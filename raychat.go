@@ -112,6 +112,8 @@ type App struct {
 	live     bool                         // past the first sync: new messages notify
 	alerted  time.Time                    // Notify mode: newest message time already alerted (persisted)
 
+	resubscribeWait time.Duration // pause between attempts to follow events again
+
 	started bool
 	cancel  context.CancelFunc
 	wg      sync.WaitGroup
@@ -128,7 +130,7 @@ func New(api sol.API, cfg Config) *App {
 	}
 	a := &App{api: api, cfg: cfg, manifest: m,
 		cursors: map[string]uint64{}, keys: map[string]map[string]devKey{}, convos: map[string]*convo{},
-		names: map[string]string{}, shared: map[string]bool{}, notified: map[string]bool{}}
+		names: map[string]string{}, shared: map[string]bool{}, notified: map[string]bool{}, resubscribeWait: time.Second}
 	a.handler = a.buildHandler()
 	return a
 }
@@ -341,9 +343,37 @@ func (a *App) loadNames(ctx context.Context) {
 	a.mu.Unlock()
 }
 
-// follow folds feed events as they arrive.
+// follow folds feed events as they arrive. When the stream ends for good (the client library
+// retries transient drops itself with Last-Event-ID, but gives up on a refusal, e.g. after Sol
+// restarted and its event ids reset), it subscribes again and re-reads every feed: events
+// missed while the stream was down are found by cursor, so each message is folded once.
 func (a *App) follow(ctx context.Context, ev <-chan sol.Event) {
 	defer a.wg.Done()
+	for {
+		a.drain(ctx, ev)
+		for {
+			if ctx.Err() != nil {
+				return
+			}
+			var err error
+			// Subscribe before the sync so nothing slips between them.
+			if ev, err = a.api.Events(ctx, sol.EventOptions{People: true}); err == nil {
+				if err = a.sync(ctx); err == nil {
+					break
+				}
+			}
+			a.logf("raychat: resubscribe: %v", err)
+			select {
+			case <-time.After(a.resubscribeWait):
+			case <-ctx.Done():
+				return
+			}
+		}
+	}
+}
+
+// drain folds events until the stream closes.
+func (a *App) drain(ctx context.Context, ev <-chan sol.Event) {
 	for e := range ev {
 		switch {
 		case e.Type == sol.EventEntry && e.Entry != nil:

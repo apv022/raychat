@@ -7,10 +7,30 @@ and anything Sol (Codex) must pin or provide.
 
 ## Notifications through sleep and reconnect
 
-The chat directory change (c745730) is merged. Next: trace local notifications through sleep
-and reconnect. Start with a reproducible missing or duplicate notification and a regression
-test with synthetic messages. No proprietary push. Never log message bodies. Run make check and
-make browser-test. Report device-only gaps and missing Sol SDK capabilities to APV.
+Beta 8 Pass 1, state at the commit that added `TestNotifyExactlyOnceAcrossSleepAndReconnect`:
+
+- Bug found and fixed: `App.follow` exited for good when the events stream channel closed (the
+  SDK client retries transient drops itself, but ends the stream after a refusal such as
+  Sol restarting and resetting event ids). Raychat then stayed deaf: no notification for
+  anything sent afterwards until the process restarted. Fix: `follow` resubscribes (1 s
+  backoff), then `sync`s every feed by cursor, so missed messages notify once and nothing
+  repeats. Reproduced first: the new test fails ("timed out waiting for resubscribed") with
+  the old loop, passes with the fix.
+- Test (memsol, synthetic texts, Alice phone with Notify vs Bob): 3 live, stream cut and
+  resubscribe refused, 5 sent while away plus own messages, wake, 2 more live: exactly the 10
+  incoming alerts once each, none for own, none after a restart.
+- Commands: `go test -race -count=50 -run NotifyExactly .` and the same with GOMAXPROCS=2 pass;
+  `make check` and `make browser-test` (15 pass) green. Desktop/memsol only, no emulator, no
+  physical device.
+- Untested (device only): Android Doze/app standby killing the backend or foreground
+  service, OS notification delivery and channel settings, Backend.java restart on exit code,
+  two real Sol nodes over a real network drop.
+- Known weak spot, not fixed: `catchUpAlerts` after a restart compares the sender's entry time
+  with the newest alerted time, so a message written offline with an older timestamp that syncs
+  only after a newer one was alerted is not alerted on catch-up (live arrival is not affected).
+  An id-based alerted set would remove it.
+- Next: install the APK on a phone, put it to sleep (Doze) with Sol reachable, send from a
+  second device, and confirm one notification per message; then decide on the id-based set.
 
 ## Verify on a phone
 

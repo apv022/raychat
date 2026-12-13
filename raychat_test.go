@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -540,5 +543,132 @@ func TestConversationsTellHistoryReadyAndOnlineApart(t *testing.T) {
 	}
 	if h := alice.app.history(unpaired, b.ID, 0); h.Ready || h.Contact || len(h.Messages) != 1 || !h.Messages[0].Deleted {
 		t.Fatalf("unpaired history: %+v", h)
+	}
+}
+
+// flaky wraps an API so a test can end its events stream (as Sol does for a refused resume or
+// a restart) and keep it refused for a while, like a device that slept and woke up.
+type flaky struct {
+	sol.API
+	mu   sync.Mutex
+	down bool
+	cut  chan struct{} // closed to end the current stream
+	subs int
+}
+
+func (f *flaky) Events(ctx context.Context, o sol.EventOptions) (<-chan sol.Event, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.down {
+		return nil, sol.Errorf("unavailable", "asleep")
+	}
+	in, err := f.API.Events(ctx, o)
+	if err != nil {
+		return nil, err
+	}
+	f.subs++
+	cut := make(chan struct{})
+	f.cut = cut
+	out := make(chan sol.Event)
+	go func() {
+		defer close(out)
+		for {
+			select {
+			case e, ok := <-in:
+				if !ok {
+					return
+				}
+				select {
+				case out <- e:
+				case <-cut:
+					return
+				case <-ctx.Done():
+					return
+				}
+			case <-cut:
+				return
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	return out, nil
+}
+
+// sleep ends the stream and refuses new ones until wake.
+func (f *flaky) sleep() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.down = true
+	if f.cut != nil {
+		close(f.cut)
+		f.cut = nil
+	}
+}
+
+func (f *flaky) wake() { f.mu.Lock(); f.down = false; f.mu.Unlock() }
+
+func (f *flaky) subscriptions() int { f.mu.Lock(); defer f.mu.Unlock(); return f.subs }
+
+// TestNotifyExactlyOnceAcrossSleepAndReconnect is the regression for a deaf Raychat: once the
+// events stream ended for good the follow loop exited, so nothing sent afterwards notified until
+// the process was restarted. Every incoming message must notify once, own messages never, and
+// nothing may repeat after the reconnect or a restart.
+func TestNotifyExactlyOnceAcrossSleepAndReconnect(t *testing.T) {
+	_, a, b := pair(t)
+	dir := t.TempDir()
+	bot := start(t, b.Devices[0], b, "")
+	start(t, a.Devices[0], a, dir).app.Stop() // first run: history is not news
+
+	rec := &alerts{}
+	fl := &flaky{API: a.Devices[0].Client(AppID)}
+	app := New(fl, rec.cfg(dir, t))
+	app.resubscribeWait = 10 * time.Millisecond
+	if err := app.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(app.Stop)
+	phone := &node{t: t, p: a, d: a.Devices[0], c: a.Devices[0].Client(AppID), app: app}
+
+	send := func(n *node, to, prefix string, from, upto int) (want []string) {
+		for i := from; i <= upto; i++ {
+			text := fmt.Sprintf("%s-%d", prefix, i)
+			n.must("raychat.send", map[string]any{"to": to, "text": text})
+			want = append(want, text)
+		}
+		return want
+	}
+	var want []string
+	want = append(want, send(bot, "Alice", "in", 1, 3)...)
+	eventually(t, "first three alerts", func() bool { return len(rec.texts()) == 3 })
+	send(phone, "Bob", "own", 1, 1)
+
+	fl.sleep()
+	want = append(want, send(bot, "Alice", "in", 4, 8)...) // arrive while the phone is away
+	send(phone, "Bob", "own", 2, 2)
+	time.Sleep(100 * time.Millisecond)
+	before := fl.subscriptions()
+	fl.wake()
+	eventually(t, "resubscribed", func() bool { return fl.subscriptions() > before })
+	want = append(want, send(bot, "Alice", "in", 9, 10)...) // and one live after waking
+
+	eventually(t, "all alerts", func() bool { return len(rec.texts()) >= len(want) })
+	time.Sleep(200 * time.Millisecond) // a duplicate would show up now
+	got := rec.texts()
+	sort.Strings(got)
+	sort.Strings(want)
+	if !slices.Equal(got, want) {
+		t.Fatalf("alerts after reconnect\n got %v\nwant %v", got, want)
+	}
+	if h := phone.history("Bob"); len(h.Messages) != len(want)+2 {
+		t.Fatalf("history has %d messages, want %d", len(h.Messages), len(want)+2)
+	}
+
+	// A restart repeats nothing.
+	app.Stop()
+	rec2 := &alerts{}
+	startCfg(t, a.Devices[0], a, rec2.cfg(dir, t))
+	if got := rec2.texts(); len(got) != 0 {
+		t.Fatalf("alerted again after restart: %v", got)
 	}
 }
