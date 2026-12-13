@@ -38,3 +38,7 @@ make apk           # android/build/raychat.apk (Sol's Android toolchain in ~/sol
 
 Android (`android/`): Android framework only, no Gradle, no AndroidX, no third-party code. Never
 log a stdout line of the backend: it carries message text.
+
+## Branches
+
+Default branch only (APV, 2026-12-12): no feature branches, worktrees or PRs. Pull, small green commit, push; revert on the default branch if needed. Task briefs go in `briefs/<task>.md` and are deleted when done.
