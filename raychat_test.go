@@ -464,3 +464,81 @@ func TestNotifyEveryMessageWithTextAndCatchUp(t *testing.T) {
 		t.Fatalf("alerted again after restart: %v", got)
 	}
 }
+
+// row finds person's row in a conversations list.
+func row(t *testing.T, rows []Conversation, person string) Conversation {
+	t.Helper()
+	for _, r := range rows {
+		if r.Person == person {
+			return r
+		}
+	}
+	t.Fatalf("no row for %s in %+v", person, rows)
+	return Conversation{}
+}
+
+// convs is raychat.conversations decoded, as the UI receives it.
+func (n *node) convs() []Conversation {
+	n.t.Helper()
+	out := n.must("raychat.conversations", nil)
+	b, _ := json.Marshal(out["conversations"])
+	var rows []Conversation
+	_ = json.Unmarshal(b, &rows)
+	return rows
+}
+
+// The UI splits Chats (has_history) from New chat (contacts never written to), so a real
+// conversation must say so even when its preview is blank, and readiness and presence must stay
+// separate signals.
+func TestConversationsTellHistoryReadyAndOnlineApart(t *testing.T) {
+	_, a, b := pair(t)
+	alice := start(t, a.Devices[0], a, "")
+	start(t, b.Devices[0], b, "")
+
+	eventually(t, "bob's key", func() bool { return row(t, alice.convs(), b.ID).Ready })
+	if r := row(t, alice.convs(), b.ID); r.HasHistory || r.Last != "" || !r.Time.IsZero() {
+		t.Fatalf("contact never written to looks like a conversation: %+v", r)
+	}
+	if raw, _ := json.Marshal(row(t, alice.convs(), b.ID)); bytes.Contains(raw, []byte("has_history")) {
+		t.Fatalf("has_history should be omitted when false (older clients): %s", raw)
+	}
+
+	// A ready contact who is offline stays ready.
+	b.SetOnline(false)
+	eventually(t, "bob offline", func() bool { return !row(t, alice.convs(), b.ID).Online })
+	if !row(t, alice.convs(), b.ID).Ready {
+		t.Fatal("offline contact shown not ready")
+	}
+	b.SetOnline(true)
+
+	// Deleting the only message keeps the conversation.
+	id := alice.must("raychat.send", map[string]any{"to": b.ID, "text": "synthetic one"})["message"].(map[string]any)["id"].(string)
+	alice.must("raychat.delete", map[string]any{"with": b.ID, "id": id})
+	if r := row(t, alice.convs(), b.ID); !r.HasHistory || r.Last != "Message deleted" {
+		t.Fatalf("conversation with its last message deleted: %+v", r)
+	}
+
+	// A device added later has a blank preview but still a conversation.
+	tablet := start(t, a.AddDevice("tablet", false), a, "")
+	if r := row(t, tablet.convs(), b.ID); !r.HasHistory || r.Last != "" || !r.Time.IsZero() {
+		t.Fatalf("unreadable-only conversation on a new device: %+v", r)
+	}
+
+	d, err := alice.app.directory(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The last device of Bob that had a key is no longer listed: not ready, still a contact.
+	noDevices := directory{contacts: d.contacts, devices: map[string]map[string]sol.Device{a.ID: d.devices[a.ID], b.ID: {}}}
+	if r := row(t, alice.app.conversations(noDevices), b.ID); r.Ready || !r.Contact || !r.HasHistory {
+		t.Fatalf("contact without a listed keyed device: %+v", r)
+	}
+	// Unpaired: the history stays readable, and nobody can be written to.
+	unpaired := directory{contacts: map[string]sol.Contact{}, devices: map[string]map[string]sol.Device{a.ID: d.devices[a.ID]}}
+	if r := row(t, alice.app.conversations(unpaired), b.ID); r.Ready || r.Contact || !r.HasHistory {
+		t.Fatalf("unpaired conversation: %+v", r)
+	}
+	if h := alice.app.history(unpaired, b.ID, 0); h.Ready || h.Contact || len(h.Messages) != 1 || !h.Messages[0].Deleted {
+		t.Fatalf("unpaired history: %+v", h)
+	}
+}

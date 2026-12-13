@@ -9,7 +9,7 @@
   "scopes": ["feeds", "people", "inbox", "actions"],
   "runs_on": ["any"],
   "actions": [
-    {"name": "raychat.conversations", "description": "Every contact you can message, with the last message, the unread count, and whether they are ready (they opened Raychat, so their keys are known).",
+    {"name": "raychat.conversations", "description": "Every contact you can message, with the last message, the unread count, and whether they are ready (a device Sol still lists has a Raychat key), whether they are online, and has_history when there is a conversation (also one whose last message is deleted or can't be read on this device).",
      "input": {"type": "object"}, "effect": "read", "columns": ["name", "unread", "last", "time", "ready"]},
     {"name": "raychat.history", "description": "The messages of a conversation, oldest first. with is a person id or name; limit keeps only the newest ones (default 200).",
      "input": {"type": "object", "required": ["with"], "properties": {"with": {"type": "string"}, "limit": {"type": "integer"}}}, "effect": "read", "columns": ["time", "from_name", "text", "id"]},

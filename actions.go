@@ -197,6 +197,11 @@ type Conversation struct {
 	Last    string    `json:"last"`
 	LastMe  bool      `json:"last_me,omitempty"`
 	Time    time.Time `json:"time,omitzero"`
+	// HasHistory is true when the conversation holds anything at all: messages (deleted ones
+	// included) or envelopes this device cannot open. A row with a blank preview and no time
+	// can still be a real conversation (all of it sealed before this device existed), and the
+	// UI must not mistake it for a contact never written to.
+	HasHistory bool `json:"has_history,omitempty"`
 }
 
 func preview(m Message) string {
@@ -215,6 +220,13 @@ func (a *App) actConversations(ctx context.Context, _ sol.Call) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	return map[string]any{"conversations": a.conversations(d)}, nil
+}
+
+// conversations is one row per contact in d and per past conversation, newest first. Ready is
+// judged against d's device list, so a contact whose last keyed device Sol no longer lists is
+// not ready even though their old keys are still known.
+func (a *App) conversations(d directory) []Conversation {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	people := map[string]bool{}
@@ -237,6 +249,7 @@ func (a *App) actConversations(ctx context.Context, _ sol.Call) (any, error) {
 				row.Last, row.LastMe, row.Time = preview(last), last.Me, last.Time
 			}
 			row.Unread = a.unreadLocked(c)
+			row.HasHistory = len(c.msgs) > 0 || c.unreadable > 0
 		}
 		out = append(out, row)
 	}
@@ -249,7 +262,7 @@ func (a *App) actConversations(ctx context.Context, _ sol.Call) (any, error) {
 		}
 		return out[i].Person < out[j].Person
 	})
-	return map[string]any{"conversations": out}, nil
+	return out
 }
 
 // History is the output of raychat.history.
