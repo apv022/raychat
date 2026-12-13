@@ -15,12 +15,17 @@
       <sol-nav></sol-nav>
       <h1>Raychat</h1>
       <button id="mykeys" class="ghost icon-btn" type="button" aria-label="Your encryption keys"><sol-icon name="lock"></sol-icon></button>
+      <button id="newchat" class="ghost icon-btn" type="button" aria-label="New chat" aria-pressed="false"><sol-icon name="edit"></sol-icon></button>
     </header>
-    <input id="q" type="search" placeholder="Search people" aria-label="Search people" autocomplete="off">
-    <div id="convs" class="convs" role="list"></div>
+    <div id="pane-head" class="pane-head" hidden>
+      <button id="pane-back" class="plain" type="button" aria-label="Back to chats"><sol-icon name="back"></sol-icon></button>
+      <h2>New chat</h2>
+    </div>
+    <input id="q" type="search" placeholder="Search chats" aria-label="Search chats" autocomplete="off">
+    <div id="convs" class="convs"></div>
   </aside>
   <main id="main" aria-label="Conversation">
-    <div id="none" class="empty"><sol-icon name="send"></sol-icon><h3>No conversation open</h3><p>Pick a contact to write to. Messages are end-to-end encrypted: only you and they can read them.</p></div>
+    <div id="none" class="empty"><sol-icon name="send"></sol-icon><h3>No conversation open</h3><p>Pick a chat, or start a new one with someone you are paired with in Sol. Messages are end-to-end encrypted: only you and they can read them.</p></div>
     <section id="chat" hidden>
       <header class="toolbar glass chat-head">
         <button id="back" class="plain" type="button" aria-label="Back to conversations"><sol-icon name="back"></sol-icon></button>

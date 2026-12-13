@@ -20,6 +20,17 @@ body { background: var(--canvas); color: var(--label); font-family: var(--font-u
 .conv-time { color: var(--label-2); font-size: var(--fs-caption); }
 .conv-sub { color: var(--label-2); font-size: var(--fs-subhead); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .empty.small { padding: var(--space-5) var(--space-3); }
+.pane-head { display: flex; align-items: center; gap: var(--space-2); padding: 0 var(--space-3) var(--space-2); }
+.pane-head[hidden] { display: none; }
+.pane-head h2 { margin: 0; font-size: var(--fs-headline); font-weight: 600; }
+#pane-back, #back { min-width: 44px; min-height: 44px; }
+.waiting { margin-top: var(--space-2); }
+.waiting summary { display: flex; align-items: center; gap: var(--space-2); min-height: 44px; padding: 0 var(--space-3); border-radius: var(--radius-control); color: var(--label-2); font-size: var(--fs-subhead); font-weight: 600; cursor: pointer; }
+.waiting summary:hover { background: var(--surface-hover); }
+.waiting summary:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.hint { margin: 0 var(--space-3) var(--space-2); color: var(--label-2); font-size: var(--fs-footnote); }
+.conv:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.conv { min-height: 56px; }
 
 /* ---- conversation ---- */
 #main { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; }

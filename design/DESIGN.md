@@ -105,7 +105,7 @@ need my approval. Every write supports `--dry-run`.
 
 | Action | Effect |
 |---|---|
-| `raychat.conversations` | every contact (and past conversations), last message, unread, ready |
+| `raychat.conversations` | every contact (and past conversations), last message, unread, ready, online, `has_history` (the row holds a conversation, even one whose preview is blank) |
 | `raychat.history {with, limit}` | messages oldest first, `read_by_them`, `unreadable` |
 | `raychat.send {to, text, reply}` | send; `unavailable` if the peer has no key yet |
 | `raychat.edit {with, id, text}` | edit my message |
