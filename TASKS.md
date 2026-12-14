@@ -7,11 +7,14 @@ and anything Sol (Codex) must pin or provide.
 
 ## Beta 9: desktop launch, peer handoff and Sol profile
 
-- [ ] APV currently has to run `raychat web` manually and gets a different URL from the Sol app
-  entry points. Verify the standalone release/install path versus the Sol app package. An
-  installed, separately distributed Raychat should open from Sol Apps / `sol open raychat`,
-  start or reuse the backend under Sol when opened, and use Sol's normal app hostname/routing.
-  No vendoring or terminal left open. Test after reboot, including no duplicate listener.
+- [ ] Launch (code done, commit "Launch as a Sol app", device check open). Root cause: there was
+  no `raychat web`; the binary only runs under Sol (needs SOL_API) and ignored its arguments,
+  so a hand-run binary failed with "SOL_API is not set" and the only URL came from elsewhere.
+  Now run by hand, `raychat web|open` (or no argument) registers the package next to the binary
+  with Sol if not listed, then runs `sol open raychat`; `raychat install` only registers. No
+  listener of its own. Tested with a disposable daemon: install, `sol open --print` URL answers
+  200, restart gives one raychat process; launcher unit tests (4). Left: APV checks after a real
+  reboot and on the desktop launcher entry (sol-app-raychat.desktop already uses `sol open`).
 - [ ] APV can message a peer from inside Raychat but couldn't open it from the Sol peer page
   or find what the peer shared there. Reproduce those separately with two identities. Verify a
   Raychat link opens the correct existing conversation (or offers a clear connect/install path);

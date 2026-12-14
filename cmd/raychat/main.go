@@ -1,7 +1,8 @@
 // Command raychat is Raychat as Sol runs it: it reads SOL_API and SOL_APP_TOKEN (the daemon's
 // API and this app's token) and serves the UI and actions on SOL_APP_LISTEN, keeping its device
 // key in SOL_APP_DATA. Install it with `sol app install <dir>` (see README.md); it is not meant
-// to be started by hand.
+// to be started by hand: run by hand (`raychat web`), it only registers itself with Sol and runs
+// `sol open raychat`, so there is one backend, supervised by Sol, at Sol's app URL.
 //
 // External mode (the Android APK, design/DESIGN.md "Android"): when RAYCHAT_UI_SECRET is set,
 // it listens on a free loopback port instead, prints "RAYCHAT_LISTEN 127.0.0.1:<port>" as its
@@ -32,6 +33,13 @@ func main() {
 	log.SetPrefix("raychat: ")
 	secret := os.Getenv("RAYCHAT_UI_SECRET")
 	_ = os.Unsetenv("RAYCHAT_UI_SECRET")
+	if os.Getenv("SOL_API") == "" && os.Getenv("SOL_APP_TOKEN") == "" {
+		// Started by hand, not by Sol: register with Sol and open Sol's Raychat URL.
+		if err := standalone(os.Args[1:]); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	api, err := sol.FromEnv()
 	if err != nil {
 		log.Fatal(err)

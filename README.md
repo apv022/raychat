@@ -23,6 +23,18 @@ sol app install build/raychat-app
 sol open raychat
 ```
 
+Raychat is only ever a Sol app: Sol starts and supervises its backend when you open it and serves
+it at its own app address (`http://raychat.localhost:<port>/`, the same one Sol Apps and
+`sol open raychat` use). From an unpacked release the binary does the same two steps for you:
+
+```sh
+./raychat web      # registers it with Sol if needed, then runs `sol open raychat`
+./raychat install  # only register or update it
+```
+
+`raychat web` starts no server of its own, so there is never a second URL or listener, and no
+terminal has to stay open (after a reboot Sol starts it on demand when you open it).
+
 Both people need Raychat installed and opened once (that publishes their device key). Until then
 the other side shows "Hasn't opened Raychat yet".
 
