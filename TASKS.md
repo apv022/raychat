@@ -21,7 +21,10 @@ and anything Sol (Codex) must pin or provide.
   not list shows "This person isn't in Raychat yet" with a Back to chats button, and opens by
   itself if Sol lists them a moment later (still syncing). Raychat shows only its own messages:
   the peer's file shares stay Sol's shared-items view. Tested in a real browser against memsol
-  (`ui/apptest`, 6 pass, also fails on the old app.js). Not tested with two real identities.
+  (`ui/apptest`, 6 pass, also fails on the old app.js). Not tested with two real identities. Android: Sol Apps launches the APK's launcher
+  activity (unchanged, singleTask `MainActivity`, `onNewIntent` ignores intents without `peer`); a
+  notification tap with `peer` now also works while the page is open (hashchange). An Android
+  person page has no app URL to link: Sol should start `app.raychat` with string extra `peer=<person id>`.
 - [ ] Sol profile (name done, avatar waits on Sol). Names (contacts and me) are never stored by
   Raychat: they are read from Sol on every refresh and on person events, and the chat identity is
   the person id and keys, so a rename keeps history and keys (`TestProfileFollowsRenameAndAvatar`,
