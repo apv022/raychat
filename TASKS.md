@@ -49,6 +49,11 @@ Beta 8 Pass 1, state at the commit that added `TestNotifyExactlyOnceAcrossSleepA
 - Next: install the APK on a phone, put it to sleep (Doze) with Sol reachable, send from a
   second device, and confirm one notification per message; then decide on the id-based set.
 
+## Physical phone notification smoke
+
+APV confirmed Raychat worked with the receiving phone asleep on Dec 13. Record this as one
+physical smoke pass, not proof of repeated Doze, all reconnect cases, or overnight catch-up.
+
 ## Verify on a phone
 
 The chat directory change has only been tested in a desktop browser: check it on Android
