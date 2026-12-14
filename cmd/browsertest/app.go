@@ -157,8 +157,7 @@ func (s *appServer) ctl(w http.ResponseWriter, r *http.Request) {
 		if p == nil {
 			break
 		}
-		p.Name = q.Get("name")
-		s.net.Pair(s.people["Alice"], s.people["Bob"]) // memsol's way to announce a contact change
+		p.Rename(q.Get("name"))
 	case "avatar":
 		if p == nil {
 			break
