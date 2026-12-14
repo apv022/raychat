@@ -525,7 +525,13 @@ func (a *App) actKeys(ctx context.Context, c sol.Call) (any, error) {
 		if !ok {
 			continue // a removed device: never encrypted to, not shown
 		}
-		out = append(out, DeviceKey{Device: dev, DeviceName: listed.Name, KeyID: k.kid, Fingerprint: e2e.Fingerprint(k.pub),
+		name := listed.Name
+		if name == "" {
+			// A contact who does not show their devices (Sol beta 9 device privacy) sends no
+			// names: label the key by its device id so it can still be compared in person.
+			name = "Device " + shortID(dev)
+		}
+		out = append(out, DeviceKey{Device: dev, DeviceName: name, KeyID: k.kid, Fingerprint: e2e.Fingerprint(k.pub),
 			Current: person == a.me && dev == a.dev, Since: k.time})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].DeviceName+out[i].Device < out[j].DeviceName+out[j].Device })
@@ -589,4 +595,12 @@ func slug(s string) string {
 		return out
 	}
 	return "conversation"
+}
+
+// shortID is the first 8 characters of a Sol id, as Sol shows device ids.
+func shortID(id string) string {
+	if len(id) > 8 {
+		return id[:8]
+	}
+	return id
 }

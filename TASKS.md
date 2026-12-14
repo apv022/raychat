@@ -40,6 +40,14 @@ and anything Sol (Codex) must pin or provide.
   SDK client, set `Config.Avatar` to that path (empty when Avatar is ""), and treat a `person`
   event with my id as a refresh of "me"; test with memsol and two daemons.
 
+## Sol device privacy (v0.3 sweep)
+
+Sol beta 9 sends contacts no device names unless they choose to show their devices. Raychat
+only needs the device ids (per-device keys), so encryption is unaffected; `raychat.keys --with`
+now labels a nameless device "Device <first 8 of its id>" (`TestKeysWithoutDeviceNames`;
+commit with this note; `make check` green). Next: nothing here; APV compares a contact's key
+fingerprints in person once both sides run Sol beta 9.
+
 ## Notifications through sleep and reconnect
 
 Beta 8 Pass 1, state at the commit that added `TestNotifyExactlyOnceAcrossSleepAndReconnect`:

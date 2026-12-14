@@ -725,3 +725,22 @@ func TestProfileFollowsRenameAndAvatar(t *testing.T) {
 	bob.must("raychat.send", map[string]any{"to": a.ID, "text": "synthetic three"})
 	eventually(t, "message after rename", func() bool { return len(alice.history(b.ID).Messages) == 3 })
 }
+
+// A contact who does not show their devices (Sol device privacy) sends no device names: the
+// keys of their devices are still listed, labelled by device id, for comparing in person.
+func TestKeysWithoutDeviceNames(t *testing.T) {
+	_, a, b := pair(t)
+	b.Devices[0].Name = ""
+	alice := start(t, a.Devices[0], a, "")
+	bob := start(t, b.Devices[0], b, "")
+	bob.must("raychat.send", map[string]any{"to": "Alice", "text": "synthetic hello"})
+	eventually(t, "message", func() bool { return len(alice.history(b.ID).Messages) == 1 })
+	keys := alice.must("raychat.keys", map[string]any{"with": b.ID})["keys"].([]any)
+	if len(keys) != 1 {
+		t.Fatalf("keys: %v", keys)
+	}
+	k := keys[0].(map[string]any)
+	if want := "Device " + shortID(b.Devices[0].ID); k["device_name"] != want || k["fingerprint"] == "" {
+		t.Fatalf("key row %v, want name %q", k, want)
+	}
+}
