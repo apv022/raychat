@@ -5,6 +5,23 @@ keep this list current in the same commit as the work, and delete a task when it
 Report on finishing: final SHA, checks run with counts, remaining risks, manual phone steps,
 and anything Sol (Codex) must pin or provide.
 
+## Beta 9: desktop launch, peer handoff and Sol profile
+
+- [ ] APV currently has to run `raychat web` manually and gets a different URL from the Sol app
+  entry points. Verify the standalone release/install path versus the Sol app package. An
+  installed, separately distributed Raychat should open from Sol Apps / `sol open raychat`,
+  start or reuse the backend under Sol when opened, and use Sol's normal app hostname/routing.
+  No vendoring or terminal left open. Test after reboot, including no duplicate listener.
+- [ ] APV can message a peer from inside Raychat but couldn't open it from the Sol peer page
+  or find what the peer shared there. Reproduce those separately with two identities. Verify a
+  Raychat link opens the correct existing conversation (or offers a clear connect/install path);
+  coordinate any missing Sol peer-page/deep-link capability with Sol rather than mixing chat
+  history with the peer's file shares.
+- [ ] Show the current authenticated Sol display name and avatar, not stale Raychat copy:
+  APV changed ap to apv and added a profile image. Follow updates while preserving the stable
+  identity/key and existing conversation. Test with both peers after rename, avatar change,
+  reconnect and cache refresh. Respect Sol's actual profile visibility.
+
 ## Notifications through sleep and reconnect
 
 Beta 8 Pass 1, state at the commit that added `TestNotifyExactlyOnceAcrossSleepAndReconnect`:
