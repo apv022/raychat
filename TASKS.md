@@ -5,6 +5,9 @@ keep this list current in the same commit as the work, and delete a task when it
 Report on finishing: final SHA, checks run with counts, remaining risks, manual phone steps,
 and anything Sol (Codex) must pin or provide.
 
+Profile race regression: use synchronized memsol rename in the sibling Sol workspace.
+Exercise rename/avatar with live readers under race. Physical Android handoff remains open.
+
 ## Beta 9: desktop launch, peer handoff and Sol profile
 
 - [ ] Launch (code done, commit "Launch as a Sol app", device check open). Root cause: there was

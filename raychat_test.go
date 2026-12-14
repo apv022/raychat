@@ -695,8 +695,8 @@ func TestProfileFollowsRenameAndAvatar(t *testing.T) {
 		t.Fatalf("before: %+v", r)
 	}
 	// Bob renames himself and gets a picture; Alice renames herself too.
-	b.Name = "Robert"
-	a.Name = "Alicia"
+	b.Rename("Robert")
+	a.Rename("Alicia")
 	setPic(b.ID, "/avatars/bobpic1")
 	setPic(a.ID, "/avatars/alicepic")
 	net.Pair(a, b) // memsol's way to announce a contact change
