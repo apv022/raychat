@@ -29,17 +29,16 @@ and anything Sol (Codex) must pin or provide.
   Raychat: they are read from Sol on every refresh and on person events, and the chat identity is
   the person id and keys, so a rename keeps history and keys (`TestProfileFollowsRenameAndAvatar`,
   and `ui/apptest`). The UI shows pictures (`sol-avatar src`, "me" chip in the sidebar) from
-  `Config.Avatar`, which is nil under Sol. Sol must change before real names and pictures show:
-  1. App API `GET /v1/people` and `/v1/whoami` return `Contact.Name` / `PersonInfo.Name` from the
-     certificate (internal/appapi/people.go `Contact`), not the profile name the daemon shows
-     (`shownName` in internal/daemon/profile.go), so APV's rename ap to apv is not visible to apps.
-     Return the shown name (profile name, petname rule as Sol's own UI) and the same for me.
-  2. Expose the picture: an `avatar` field on Contact and PersonInfo, a same-origin URL an app
-     origin can load. Today pictures are served only at `/avatars/<hash>` on the UI root origin,
-     for a signed-in browser session, so `raychat.localhost` cannot load them.
-  3. Keep emitting person events on a profile change (`PersonChanged` already does); it must also
-     fire for my own profile.
-  Then wire `Config.Avatar` in cmd/raychat from the new SDK field (one line).
+  `Config.Avatar`, which is nil under Sol. **Sol side built in Sol `4ad6abf` (local, unpushed,
+  2026-12-13):** `/v1/people` and `/v1/whoami` carry `profile_name` and `avatar` (hash), the SDK's
+  `Contact.DisplayName()` prefers the profile name (so names follow APV's rename as soon as this
+  repo's Sol dependency includes that commit, with no Raychat code change), `GET /v1/avatars/{hash}`
+  (people scope) serves the bytes, and my own profile change is a `person` event with my id.
+  Sol `ca36445` passes `peer` to app.raychat from the Android Person page.
+  Next, once Sol is pushed: `go get github.com/apv022/sol@<that commit>`; serve
+  `GET /avatar/{person}` same-origin by proxying `/v1/avatars/{Contact.Avatar}` through the
+  SDK client, set `Config.Avatar` to that path (empty when Avatar is ""), and treat a `person`
+  event with my id as a refresh of "me"; test with memsol and two daemons.
 
 ## Notifications through sleep and reconnect
 
