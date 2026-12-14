@@ -72,10 +72,8 @@ type Config struct {
 	// Read, when set, is called when a conversation was read, here or on another of my devices,
 	// so its notification can go away.
 	Read func(peer string)
-	// Avatar, when set, returns the same-origin URL of a person's current Sol picture ("" for
-	// none), asked on every refresh of the list (it must not call back into the App) so a changed picture follows. Sol's app API
-	// does not carry pictures yet (TASKS.md), so the daemon wiring leaves it nil and the UI shows
-	// the letter; the UI and tests already honour it.
+	// Avatar optionally overrides same-origin avatar URLs for dev and test fixtures.
+	// Production resolves hashes from the Sol directory over the existing people scope.
 	Avatar func(person string) string
 }
 

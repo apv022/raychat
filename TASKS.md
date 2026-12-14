@@ -1,5 +1,9 @@
 # TASKS.md
 
+## Beta release integration
+
+Pin Sol beta 9 source a2e4901d75b1. Validate with GOWORK=off against the published Sol source. Physical upgrade, phone handoff and device-only checks remain open. Preserve previous installers and data.
+
 Beta 9 external UI forwards the kit’s theme-only subscription with a snapshot on connect. No new permissions. Verify Android scheme changes alongside the peer handoff.
 
 Open work for this repo. Canonical with AGENTS.md: read both first. Work on the default branch,
@@ -30,20 +34,10 @@ Exercise rename/avatar with live readers under race. Physical Android handoff re
   activity (unchanged, singleTask `MainActivity`, `onNewIntent` ignores intents without `peer`); a
   notification tap with `peer` now also works while the page is open (hashchange). An Android
   person page has no app URL to link: Sol should start `app.raychat` with string extra `peer=<person id>`.
-- [ ] Sol profile (name done, avatar waits on Sol). Names (contacts and me) are never stored by
-  Raychat: they are read from Sol on every refresh and on person events, and the chat identity is
-  the person id and keys, so a rename keeps history and keys (`TestProfileFollowsRenameAndAvatar`,
-  and `ui/apptest`). The UI shows pictures (`sol-avatar src`, "me" chip in the sidebar) from
-  `Config.Avatar`, which is nil under Sol. **Sol side built in Sol `4ad6abf` (local, unpushed,
-  2026-12-13):** `/v1/people` and `/v1/whoami` carry `profile_name` and `avatar` (hash), the SDK's
-  `Contact.DisplayName()` prefers the profile name (so names follow APV's rename as soon as this
-  repo's Sol dependency includes that commit, with no Raychat code change), `GET /v1/avatars/{hash}`
-  (people scope) serves the bytes, and my own profile change is a `person` event with my id.
-  Sol `ca36445` passes `peer` to app.raychat from the Android Person page.
-  Next, once Sol is pushed: `go get github.com/apv022/sol@<that commit>`; serve
-  `GET /avatar/{person}` same-origin by proxying `/v1/avatars/{Contact.Avatar}` through the
-  SDK client, set `Config.Avatar` to that path (empty when Avatar is ""), and treat a `person`
-  event with my id as a refresh of "me"; test with memsol and two daemons.
+- [ ] Sol profiles (code done, real device test open). Names and current avatar hashes come
+  from the Sol directory. The same-origin proxy serves only the current self/contact avatar
+  with the existing people permission, including in the authenticated Android WebView.
+  Verify remote profile changes and removal across actual paired devices during the beta.
 
 ## Sol device privacy (v0.3 sweep)
 

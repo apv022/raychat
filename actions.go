@@ -43,6 +43,7 @@ func (a *App) registerActions(act *sol.Actions) {
 type directory struct {
 	contacts map[string]sol.Contact
 	devices  map[string]map[string]sol.Device // person -> device id -> device
+	meAvatar string                           // my current Sol avatar hash
 	me       string                           // my current Sol name
 }
 
@@ -59,7 +60,7 @@ func (a *App) directory(ctx context.Context) (directory, error) {
 	if err != nil {
 		return directory{}, err
 	}
-	d := directory{contacts: map[string]sol.Contact{}, devices: map[string]map[string]sol.Device{}, me: who.Person.Name}
+	d := directory{contacts: map[string]sol.Contact{}, devices: map[string]map[string]sol.Device{}, me: who.Person.DisplayName(), meAvatar: who.Person.Avatar}
 	add := func(person string, ds []sol.Device) {
 		m := map[string]sol.Device{}
 		for _, dv := range ds {
@@ -227,10 +228,8 @@ func (a *App) actConversations(ctx context.Context, _ sol.Call) (any, error) {
 		return nil, err
 	}
 	me := map[string]string{"person": a.me, "name": d.me}
-	if a.cfg.Avatar != nil {
-		if u := a.cfg.Avatar(a.me); u != "" {
-			me["avatar"] = u
-		}
+	if u := a.avatarURL(a.me, d.meAvatar); u != "" {
+		me["avatar"] = u
 	}
 	return map[string]any{"conversations": a.conversations(d), "me": me}, nil
 }
@@ -255,9 +254,7 @@ func (a *App) conversations(d directory) []Conversation {
 		ct, isContact := d.contacts[id]
 		row := Conversation{Person: id, Name: a.nameLocked(id), Contact: isContact, Online: ct.Online,
 			Ready: isContact && a.readyLocked(id, d.deviceSet(id))}
-		if a.cfg.Avatar != nil {
-			row.Avatar = a.cfg.Avatar(id)
-		}
+		row.Avatar = a.avatarURL(id, ct.Avatar)
 		if c := a.convos[id]; c != nil {
 			if ms := a.messagesLocked(c); len(ms) > 0 {
 				last := ms[len(ms)-1]

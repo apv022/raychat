@@ -44,13 +44,14 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	appAPI := withAvatars(api, os.Getenv("SOL_API"), os.Getenv("SOL_APP_TOKEN"))
 	_ = os.Unsetenv("SOL_APP_TOKEN")
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	// Logs carry no secrets: the app never passes message text or keys to Logf.
 	cfg := raychat.Config{Logf: log.Printf}
 	if secret == "" {
-		if err := raychat.New(api, cfg).Run(ctx); err != nil {
+		if err := raychat.New(appAPI, cfg).Run(ctx); err != nil {
 			exit(err)
 		}
 		return
@@ -72,7 +73,7 @@ func main() {
 		say("RAYCHAT_NOTIFY " + string(b))
 	}
 	cfg.Read = func(peer string) { say("RAYCHAT_READ " + peer) }
-	app := raychat.New(api, cfg)
+	app := raychat.New(appAPI, cfg)
 	if err := app.Start(ctx); err != nil {
 		exit(err)
 	}
