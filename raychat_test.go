@@ -672,3 +672,56 @@ func TestNotifyExactlyOnceAcrossSleepAndReconnect(t *testing.T) {
 		t.Fatalf("alerted again after restart: %v", got)
 	}
 }
+
+// TestProfileFollowsRenameAndAvatar: when Sol shows a contact (or me) under a new name or
+// picture, the list, the history and "me" follow, while the person id, the keys and the whole
+// conversation stay as they were.
+func TestProfileFollowsRenameAndAvatar(t *testing.T) {
+	net, a, b := pair(t)
+	var mu sync.Mutex
+	pics := map[string]string{}
+	setPic := func(person, url string) { mu.Lock(); pics[person] = url; mu.Unlock() }
+	cfg := Config{Logf: t.Logf, Avatar: func(p string) string { mu.Lock(); defer mu.Unlock(); return pics[p] }}
+	alice := startCfg(t, a.Devices[0], a, cfg)
+	bob := start(t, b.Devices[0], b, "")
+	bob.must("raychat.send", map[string]any{"to": "Alice", "text": "synthetic one"})
+	eventually(t, "message", func() bool { return len(alice.history(b.ID).Messages) == 1 })
+	alice.must("raychat.send", map[string]any{"to": b.ID, "text": "synthetic two"})
+	fp := func() any { return alice.must("raychat.keys", map[string]any{"with": b.ID})["keys"] }
+	keysBefore := fp()
+
+	r := row(t, alice.convs(), b.ID)
+	if r.Name != "Bob" || r.Avatar != "" {
+		t.Fatalf("before: %+v", r)
+	}
+	// Bob renames himself and gets a picture; Alice renames herself too.
+	b.Name = "Robert"
+	a.Name = "Alicia"
+	setPic(b.ID, "/avatars/bobpic1")
+	setPic(a.ID, "/avatars/alicepic")
+	net.Pair(a, b) // memsol's way to announce a contact change
+	eventually(t, "new name", func() bool { return row(t, alice.convs(), b.ID).Name == "Robert" })
+	r = row(t, alice.convs(), b.ID)
+	if r.Avatar != "/avatars/bobpic1" || r.Person != b.ID || !r.Ready {
+		t.Fatalf("after rename: %+v", r)
+	}
+	out := alice.must("raychat.conversations", nil)
+	me, _ := out["me"].(map[string]any)
+	if me["name"] != "Alicia" || me["avatar"] != "/avatars/alicepic" || me["person"] != a.ID {
+		t.Fatalf("me: %v", me)
+	}
+	h := alice.history(b.ID)
+	if len(h.Messages) != 2 || h.Name != "Robert" || h.Messages[0].FromName != "Robert" || h.Messages[0].Text != "synthetic one" {
+		t.Fatalf("history after rename: %+v", h)
+	}
+	if b, a2 := fmt.Sprint(keysBefore), fmt.Sprint(fp()); b != a2 {
+		t.Fatalf("keys changed: %s vs %s", b, a2)
+	}
+	// Picture change alone, then the conversation keeps working both ways.
+	setPic(b.ID, "/avatars/bobpic2")
+	if r = row(t, alice.convs(), b.ID); r.Avatar != "/avatars/bobpic2" {
+		t.Fatalf("avatar change: %+v", r)
+	}
+	bob.must("raychat.send", map[string]any{"to": a.ID, "text": "synthetic three"})
+	eventually(t, "message after rename", func() bool { return len(alice.history(b.ID).Messages) == 3 })
+}

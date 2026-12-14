@@ -12,7 +12,9 @@ const $msgs = $('msgs'), $scroll = $('scroll'), $text = $('text'), $ctx = $('ctx
 
 const state = {
   convs: [],
-  cur: decodeURIComponent(location.hash.slice(1)) || null, // person id
+  me: null, // {person, name, avatar}: how Sol shows me now
+  cur: null, // person id of the open conversation
+  wanted: null, // person id from the link (#<person id>) that is not in the list (yet)
   hist: null,
   reply: null, // message being answered
   editing: null, // message being edited
@@ -33,7 +35,7 @@ const byId = (id) => state.hist?.messages.find((m) => m.id === id);
 
 function convRow(c, names, sub) {
   return html`<button type="button" class="conv" role="listitem" data-person="${c.person}" aria-current="${c.person === state.cur ? 'page' : 'false'}">
-      <sol-avatar name="${c.name}" id="${c.person}" ${c.online ? html`online` : ''}></sol-avatar>
+      <sol-avatar name="${c.name}" id="${c.person}" src="${c.avatar || ''}" ${c.online ? html`online` : ''}></sol-avatar>
       <span class="conv-main">
         <span class="conv-top"><strong class="conv-name">${names.get(c.person)}</strong><small class="conv-time">${listTime(c.time)}</small></span>
         <span class="conv-sub">${sub}</span>
@@ -76,6 +78,14 @@ function renderConvs() {
     parts.push(html`<div class="empty small"><p>${msg}</p></div>`);
   }
   render($convs, html`${parts}`);
+}
+
+// Me, as Sol shows me now (name and picture follow Sol's profile). Display only: the chat
+// identity is the person id and the keys, which a rename never touches.
+function renderMe() {
+  const m = state.me;
+  if (!m?.name) { render($('me'), html``); return; }
+  render($('me'), html`<sol-avatar name="${m.name}" id="${m.person}" src="${m.avatar || ''}"></sol-avatar><span class="me-name">${m.name}</span>`);
 }
 
 // One listener each, on containers that outlive every render.
@@ -163,7 +173,7 @@ async function loadHistory(scrollDown) {
 function whoHTML(name, person) {
   const c = state.convs.find((x) => x.person === person);
   const p = presence(c);
-  return html`<sol-avatar name="${name}" id="${person}" ${c?.online ? html`online` : ''}></sol-avatar>
+  return html`<sol-avatar name="${name}" id="${person}" src="${c?.avatar || ''}" ${c?.online ? html`online` : ''}></sol-avatar>
   <span><strong>${labels(state.convs).get(person) || name}</strong><small class="muted">${p ? html`<span class="presence">${p}</span> · ` : ''}<sol-icon name="lock"></sol-icon> End-to-end encrypted</small></span>`;
 }
 
@@ -330,7 +340,11 @@ async function refreshList() {
   try {
     const out = await call('raychat.conversations', {});
     state.convs = out.conversations;
+    state.me = out.me;
+    renderMe();
     renderConvs();
+    // A link's person who was not in the list when it opened may be by now.
+    if (state.wanted && hashPerson() === state.wanted && state.convs.some((c) => c.person === state.wanted)) openFromHash();
     document.title = (() => { const n = state.convs.reduce((s, c) => s + c.unread, 0); return n ? `(${n}) Raychat` : 'Raychat'; })();
   } catch (e) { fail(e); }
 }
@@ -345,7 +359,39 @@ function changed() {
 events({ people: true }, (ev) => { if (ev.type !== 'theme') changed(); });
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && state.hist?.unread) loadHistory(); });
 
+// A link to Raychat is <app URL>#<person id> (Sol's person page "Message"): a fresh load and a
+// hashchange while the page is open both land here. A person we know opens their conversation
+// (ready or not: the chat itself says "Waiting for a Raychat key"); one we don't know shows what
+// is going on instead of a blank or another chat, and opens by itself if they show up (a contact
+// still syncing) while the link is still the page's address.
+function hashPerson() {
+  try { return decodeURIComponent(location.hash.slice(1)).trim(); } catch { return ''; }
+}
+
+function showMissing(person) {
+  state.cur = null;
+  state.hist = null;
+  state.wanted = person;
+  $chat.hidden = true;
+  $none.hidden = false;
+  $app.dataset.view = 'chat';
+  render($none, html`<sol-icon name="send"></sol-icon><h3 id="missing-title">This person isn't in Raychat yet</h3>
+    <p>Raychat found nobody with that id among the people you are paired with in Sol. If you just paired, give Sol a moment to sync and this opens by itself. Otherwise pair with them in Sol first; Raychat needs no account of its own.</p>
+    <button type="button" id="missing-back" class="primary">Back to chats</button>`);
+  $('missing-back').addEventListener('click', () => { state.wanted = null; $app.dataset.view = 'list'; history.replaceState(null, '', location.pathname + location.search); renderConvs(); });
+  renderConvs();
+}
+
+function openFromHash() {
+  const person = hashPerson();
+  if (!person) { state.wanted = null; return; }
+  if (person === state.cur) return;
+  const c = state.convs.find((x) => x.person === person);
+  if (!c) { showMissing(person); return; }
+  state.wanted = null;
+  if (!isChat(c)) setPane('new', false); else if (state.pane === 'new') setPane('chats', false);
+  open(person);
+}
+addEventListener('hashchange', openFromHash);
 await refreshList();
-const start = state.convs.find((c) => c.person === state.cur);
-if (start) { if (!isChat(start)) setPane('new', false); open(state.cur); }
-else state.cur = null;
+openFromHash();

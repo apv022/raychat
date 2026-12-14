@@ -1,0 +1,121 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>running</title>
+<link rel="stylesheet" href="/kit/tokens.css">
+<body>
+<h1 id="summary">running</h1>
+<ul id="results"></ul>
+<script type="module">
+// The real Raychat UI against an in-memory Sol (cmd/browsertest/app.go), driven in an iframe:
+// the link contract of Sol's person page (#<person id>) and Sol profile changes.
+import { test, assert, run } from '/kit/testing.js';
+
+const ctl = (path) => fetch('/__ctl/' + path).then((r) => { if (!r.ok) throw new Error(path); return r; });
+const ids = await ctl('ids').then((r) => r.json());
+const until = async (what, fn, ms = 6000) => {
+  const end = Date.now() + ms;
+  for (;;) {
+    let v; try { v = fn(); } catch { v = null; }
+    if (v) return v;
+    if (Date.now() > end) throw new Error('timed out waiting for ' + what);
+    await new Promise((r) => setTimeout(r, 25));
+  }
+};
+let frame;
+async function openApp(hash) {
+  frame?.remove();
+  frame = document.createElement('iframe');
+  frame.width = 1000; frame.height = 700;
+  frame.src = '/' + (hash ? '#' + encodeURIComponent(hash) : '');
+  document.body.append(frame);
+  await until('app list', () => frame.contentDocument?.querySelectorAll('.conv').length);
+  return frame.contentDocument;
+}
+const doc = () => frame.contentDocument;
+const q = (s) => doc().querySelector(s);
+const texts = () => [...doc().querySelectorAll('#msgs .text')].map((e) => e.textContent);
+const who = () => q('#who strong')?.textContent;
+const goto = (id) => { frame.contentWindow.location.hash = encodeURIComponent(id); };
+
+test('a link opens the existing conversation on a fresh load', async () => {
+  await openApp(ids.Bob);
+  await until('bob chat', () => who() === 'Bob' && texts().length === 2);
+  assert.ok(texts().includes('synthetic hello from bob'));
+  assert.equal(q('.conv[aria-current="page"]').dataset.person, ids.Bob);
+  assert.ok(!q('#chat').hidden);
+});
+
+test('a hashchange while open switches conversation, a not-ready person says so', async () => {
+  await openApp(ids.Bob);
+  await until('bob chat', () => who() === 'Bob');
+  goto(ids.Carol);
+  await until('carol chat', () => who() === 'Carol');
+  assert.equal(texts().length, 0, 'no history of Bob in Carol\'s chat');
+  await until('carol not ready', () => q('#notes .banner')?.textContent.includes('Waiting for a Raychat key'));
+  assert.ok(q('#text').disabled);
+  goto(ids.Bob);
+  await until('back on bob', () => who() === 'Bob' && texts().length === 2);
+  assert.ok(!q('#text').disabled);
+  // Opening a chat from the list keeps the address in step, without a second open.
+  goto(ids.Carol);
+  await until('carol again', () => who() === 'Carol');
+  q('#pane-back').click();
+  await until('chats pane', () => q(`.conv[data-person="${ids.Bob}"]`));
+  q(`.conv[data-person="${ids.Bob}"]`).click();
+  await until('bob by click', () => who() === 'Bob');
+  assert.equal(decodeURIComponent(frame.contentWindow.location.hash.slice(1)), ids.Bob);
+});
+
+test('an unknown person shows a clear state, never a blank or another chat', async () => {
+  await openApp(ids.Bob);
+  await until('bob chat', () => who() === 'Bob');
+  goto(ids.Dave);
+  await until('missing state', () => q('#missing-title'));
+  assert.ok(q('#chat').hidden, 'no chat shown');
+  assert.ok(!q('#none').hidden);
+  assert.ok(!q('.conv[aria-current="page"]'), 'no conversation marked open');
+  // Garbage in the address is the same state.
+  goto('not-a-person');
+  await until('still missing', () => q('#missing-title') && q('#chat').hidden);
+  // Back to chats clears it.
+  q('#missing-back').click();
+  await until('cleared', () => !frame.contentWindow.location.hash);
+});
+
+test('a person who was not there yet opens by itself once Sol lists them', async () => {
+  await openApp(ids.Eve);
+  await until('missing', () => q('#missing-title'));
+  await ctl('pair?who=Eve');
+  await until('eve chat', () => who() === 'Eve');
+  await until('eve not ready', () => q('#notes .banner')?.textContent.includes('Waiting for a Raychat key'));
+});
+
+test('names and pictures follow Sol without changing the chat', async () => {
+  await openApp(ids.Bob);
+  await until('bob chat', () => who() === 'Bob' && texts().length === 2);
+  const before = texts().join('|');
+  await ctl('avatar?who=Bob&url=' + encodeURIComponent('/avatars/bobpic'));
+  await ctl('rename?who=Bob&name=Robert');
+  await until('renamed', () => who() === 'Robert');
+  await until('row renamed', () => q(`.conv[data-person="${ids.Bob}"] .conv-name`)?.textContent === 'Robert');
+  assert.equal(q(`.conv[data-person="${ids.Bob}"] sol-avatar`).getAttribute('src'), '/avatars/bobpic');
+  assert.equal(q('#who sol-avatar').getAttribute('src'), '/avatars/bobpic');
+  assert.equal(q('#who sol-avatar').getAttribute('id'), ids.Bob, 'identity is the person id');
+  assert.equal(texts().join('|'), before, 'history unchanged');
+  assert.equal(decodeURIComponent(frame.contentWindow.location.hash.slice(1)), ids.Bob);
+  // Me.
+  await ctl('avatar?who=Alice&url=' + encodeURIComponent('/avatars/me1'));
+  await ctl('rename?who=Alice&name=Alicia');
+  await until('me renamed', () => q('#me .me-name')?.textContent === 'Alicia');
+  assert.equal(q('#me sol-avatar').getAttribute('src'), '/avatars/me1');
+  // Picture removed again: the letter shows.
+  await ctl('avatar?who=Bob&url=');
+  await until('avatar gone', () => !q(`.conv[data-person="${ids.Bob}"] sol-avatar`).getAttribute('src'));
+  // Still the same conversation: send works.
+  q('#text').value = 'synthetic after rename';
+  q('#compose').requestSubmit();
+  await until('sent', () => texts().includes('synthetic after rename'));
+});
+
+run(async () => {});
+</script>

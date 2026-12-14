@@ -60,7 +60,7 @@ func suites(args []string) ([]string, error) {
 		if d.IsDir() && (d.Name() == ".git" || d.Name() == "bin") {
 			return filepath.SkipDir
 		}
-		if !d.IsDir() && d.Name() == "index.html" && filepath.Base(filepath.Dir(p)) == "test" {
+		if !d.IsDir() && d.Name() == "index.html" && (filepath.Base(filepath.Dir(p)) == "test" || filepath.Base(filepath.Dir(p)) == "apptest") {
 			out = append(out, filepath.Dir(p))
 		}
 		return nil
@@ -110,9 +110,32 @@ func run(args []string) error {
 	go srv.Serve(ln)
 	defer srv.Close()
 
+	// Suites in an apptest directory drive the real app (app.go) on a second origin.
+	appCtx, stopApp := context.WithCancel(context.Background())
+	defer stopApp()
+	var appAddr string
 	failed := 0
 	for _, s := range list {
-		res, err := runSuite(bin, ln.Addr().String(), filepath.ToSlash(s), results)
+		addr := ln.Addr().String()
+		if filepath.Base(s) == "apptest" {
+			if appAddr == "" {
+				h, stop, err := newAppServer(appCtx, results)
+				if err != nil {
+					return err
+				}
+				defer stop()
+				aln, err := net.Listen("tcp", "127.0.0.1:0")
+				if err != nil {
+					return err
+				}
+				asrv := &http.Server{Handler: h}
+				go asrv.Serve(aln)
+				defer asrv.Close()
+				appAddr = aln.Addr().String()
+			}
+			addr = appAddr
+		}
+		res, err := runSuite(bin, addr, filepath.ToSlash(s), results)
 		switch {
 		case err != nil:
 			failed++
@@ -139,6 +162,9 @@ func runSuite(bin, addr, suite string, results chan string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	url := "http://" + addr + "/" + suite + "/index.html"
+	if filepath.Base(suite) == "apptest" {
+		url = "http://" + addr + "/apptest/index.html"
+	}
 	cmd := exec.CommandContext(ctx, bin, "--headless", "--no-remote", "--profile", profile, url)
 	cmd.Env = append(os.Environ(), "MOZ_HEADLESS=1")
 	if err := cmd.Start(); err != nil {

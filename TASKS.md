@@ -15,15 +15,28 @@ and anything Sol (Codex) must pin or provide.
   listener of its own. Tested with a disposable daemon: install, `sol open --print` URL answers
   200, restart gives one raychat process; launcher unit tests (4). Left: APV checks after a real
   reboot and on the desktop launcher entry (sol-app-raychat.desktop already uses `sol open`).
-- [ ] APV can message a peer from inside Raychat but couldn't open it from the Sol peer page
-  or find what the peer shared there. Reproduce those separately with two identities. Verify a
-  Raychat link opens the correct existing conversation (or offers a clear connect/install path);
-  coordinate any missing Sol peer-page/deep-link capability with Sol rather than mixing chat
-  history with the peer's file shares.
-- [ ] Show the current authenticated Sol display name and avatar, not stale Raychat copy:
-  APV changed ap to apv and added a profile image. Follow updates while preserving the stable
-  identity/key and existing conversation. Test with both peers after rename, avatar change,
-  reconnect and cache refresh. Respect Sol's actual profile visibility.
+- [ ] Peer-page handoff (code done, device check open). Contract: Sol's person page links to
+  `<raychat app URL>#<person id>`. A fresh load and a hashchange while open both open the existing
+  conversation (a person without a key shows the "Waiting for a Raychat key" chat); an id Sol does
+  not list shows "This person isn't in Raychat yet" with a Back to chats button, and opens by
+  itself if Sol lists them a moment later (still syncing). Raychat shows only its own messages:
+  the peer's file shares stay Sol's shared-items view. Tested in a real browser against memsol
+  (`ui/apptest`, 6 pass, also fails on the old app.js). Not tested with two real identities.
+- [ ] Sol profile (name done, avatar waits on Sol). Names (contacts and me) are never stored by
+  Raychat: they are read from Sol on every refresh and on person events, and the chat identity is
+  the person id and keys, so a rename keeps history and keys (`TestProfileFollowsRenameAndAvatar`,
+  and `ui/apptest`). The UI shows pictures (`sol-avatar src`, "me" chip in the sidebar) from
+  `Config.Avatar`, which is nil under Sol. Sol must change before real names and pictures show:
+  1. App API `GET /v1/people` and `/v1/whoami` return `Contact.Name` / `PersonInfo.Name` from the
+     certificate (internal/appapi/people.go `Contact`), not the profile name the daemon shows
+     (`shownName` in internal/daemon/profile.go), so APV's rename ap to apv is not visible to apps.
+     Return the shown name (profile name, petname rule as Sol's own UI) and the same for me.
+  2. Expose the picture: an `avatar` field on Contact and PersonInfo, a same-origin URL an app
+     origin can load. Today pictures are served only at `/avatars/<hash>` on the UI root origin,
+     for a signed-in browser session, so `raychat.localhost` cannot load them.
+  3. Keep emitting person events on a profile change (`PersonChanged` already does); it must also
+     fire for my own profile.
+  Then wire `Config.Avatar` in cmd/raychat from the new SDK field (one line).
 
 ## Notifications through sleep and reconnect
 

@@ -31,7 +31,7 @@ most here:
 make check         # gofmt + go vet (3 OSes) + go test -race ./... ; must pass before you say done
 make build         # bin/raychat
 make dev           # Alice http://127.0.0.1:8793/ and Bob http://127.0.0.1:8794/ on an in-memory Sol
-make browser-test  # ui/test in headless Firefox
+make browser-test  # ui/test and ui/apptest (the real UI on memsol) in headless Firefox
 make package       # build/raychat-app for `sol app install`
 make apk           # android/build/raychat.apk (Sol's Android toolchain in ~/sol-mobile/.toolchain)
 ```
