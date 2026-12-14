@@ -98,7 +98,7 @@ func (a *App) bridgeEvents(w http.ResponseWriter, r *http.Request) {
 		sol.WriteError(w, sol.Errorf("internal", "no streaming"))
 		return
 	}
-	ev, err := a.api.Events(r.Context(), sol.EventOptions{People: true, LastEventID: r.Header.Get("Last-Event-ID")})
+	ev, err := a.api.Events(r.Context(), sol.EventOptions{ThemeOnly: r.URL.Query().Get("theme") == "1", People: r.URL.Query().Get("theme") != "1", LastEventID: r.Header.Get("Last-Event-ID")})
 	if err != nil {
 		sol.WriteError(w, err)
 		return
