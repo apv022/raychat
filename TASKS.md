@@ -87,3 +87,5 @@ The chat directory change has only been tested in a desktop browser: check it on
 ## v0.3.0 candidate on 91cb796
 
 APV confirmed the updated username and real profile icon. Preserve both. The new ensō replaces the launcher and app artwork. Local make check, 6 app and 15 browser helper cases passed. APK certificate and application ID match beta 3. Android 14 emulator upgraded in place and launched. Phone handoff and notifications across sleep and reconnect remain physical checks.
+
+v0.3.0 066b86c published as Latest. All 13 assets downloaded and verified against the signed release. Next-push workflow pinned to Sol d257ae9 passed actionlint. Hosted promotion unverified and blocked pending ANDROID_STORE_B64, ANDROID_STORE_PASS, ANDROID_STORE_ALIAS and CHANNEL_KEY_B64.
