@@ -115,6 +115,8 @@ type App struct {
 	live     bool                         // past the first sync: new messages notify
 	alerted  time.Time                    // Notify mode: newest message time already alerted (persisted)
 
+	uploads uploads // files put by the UI, waiting for raychat.send
+
 	resubscribeWait time.Duration // pause between attempts to follow events again
 
 	started bool

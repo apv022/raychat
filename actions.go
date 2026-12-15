@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"mime"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -36,6 +39,7 @@ func (a *App) registerActions(act *sol.Actions) {
 	h("raychat.mark_read", a.actMarkRead)
 	h("raychat.keys", a.actKeys)
 	h("raychat.export", a.actExport)
+	h("raychat.save_file", a.actSaveFile)
 }
 
 // directory is a snapshot of who exists right now, from Sol: my contacts and every listed
@@ -150,8 +154,27 @@ func (a *App) recipients(d directory, peer string) (to []e2e.Recipient, peerDevi
 	return to, peerDevices
 }
 
+// entryBody is a dm feed entry: the envelope, plus the blobs it carries a file in and the blobs
+// it releases, in the clear because Sol reads them (design/DESIGN.md "Attachments").
+type entryBody struct {
+	e2e.Envelope
+	Blobs   []string `json:"blobs,omitempty"`
+	Release []string `json:"release,omitempty"`
+}
+
+// sealOpts are the extras of one seal.
+type sealOpts struct {
+	id      string   // the envelope id; "" makes a new one
+	blobs   []string // blobs the op refers to
+	release []string // blobs no longer referred to
+}
+
 // seal encrypts o to everyone in the conversation with peer and appends it to my side.
-func (a *App) seal(ctx context.Context, d directory, peer string, o op) (sol.Entry, string, error) {
+func (a *App) seal(ctx context.Context, d directory, peer string, o op, opts ...sealOpts) (sol.Entry, string, error) {
+	var so sealOpts
+	if len(opts) > 0 {
+		so = opts[0]
+	}
 	to, n := a.recipients(d, peer)
 	if n == 0 {
 		return sol.Entry{}, "", sol.Errorf("unavailable", a.name(peer)+" has not opened Raychat yet, so there is no key to encrypt to")
@@ -159,7 +182,10 @@ func (a *App) seal(ctx context.Context, d directory, peer string, o op) (sol.Ent
 	feed := "dm." + peer
 	addr := sol.Address(a.me, AppID, feed)
 	pt, _ := json.Marshal(o)
-	id := newID()
+	id := so.id
+	if id == "" {
+		id = newID()
+	}
 	env, err := e2e.Seal(addr, id, pt, to)
 	clear(pt)
 	if err != nil {
@@ -176,7 +202,7 @@ func (a *App) seal(ctx context.Context, d directory, peer string, o op) (sol.Ent
 		a.shared[peer] = true
 		a.mu.Unlock()
 	}
-	e, err := a.api.Append(ctx, feed, env)
+	e, err := a.api.Append(ctx, feed, entryBody{Envelope: env, Blobs: so.blobs, Release: so.release})
 	if err != nil {
 		return sol.Entry{}, "", err
 	}
@@ -216,6 +242,14 @@ func preview(m Message) string {
 		return "Message deleted"
 	}
 	t := strings.Join(strings.Fields(m.Text), " ")
+	if m.File != nil {
+		label := fileLabel(&fileRef{Name: m.File.Name, Mime: m.File.Mime, Dur: m.File.DurationMS, Kind: map[bool]string{true: "voice"}[m.File.Kind == "voice"]})
+		if t == "" {
+			t = label
+		} else {
+			t = label + ": " + t
+		}
+	}
 	if r := []rune(t); len(r) > 80 {
 		t = string(r[:79]) + "…"
 	}
@@ -350,12 +384,27 @@ func (a *App) lookup(peer, id string) (Message, bool) {
 func (a *App) actSend(ctx context.Context, c sol.Call) (any, error) {
 	var in struct {
 		To, Text, Reply string
+		// ID makes a retried send idempotent: if I already sent a message with this id to this
+		// person, that message is returned and nothing is sent again.
+		ID string
+		// Upload is a file the UI put with PUT /upload; Path is a local file (agents and the CLI).
+		Upload, Path string
+		Name         string // with path: the name to show (default: the file's own)
+		Kind         string // with path: "voice" for a voice message
+		DurationMS   int64  `json:"duration_ms"`
 	}
 	if err := c.Decode(&in); err != nil {
 		return nil, sol.Errorf("bad_request", "bad arguments")
 	}
-	if !validText(in.Text) {
-		return nil, sol.Errorf("bad_request", fmt.Sprintf("a message is 1 to %d bytes of text", MaxText))
+	hasFile := in.Upload != "" || in.Path != ""
+	if (!hasFile || in.Text != "") && !validText(in.Text) {
+		return nil, sol.Errorf("bad_request", fmt.Sprintf("a message is 1 to %d bytes of text, or a file", MaxText))
+	}
+	if in.ID != "" && !idRe.MatchString(in.ID) {
+		return nil, sol.Errorf("bad_request", "id is 26 characters of a-z and 2-7")
+	}
+	if in.Upload != "" && in.Path != "" {
+		return nil, sol.Errorf("bad_request", "give upload or path, not both")
 	}
 	d, err := a.directory(ctx)
 	if err != nil {
@@ -368,24 +417,116 @@ func (a *App) actSend(ctx context.Context, c sol.Call) (any, error) {
 	if _, ok := d.contacts[peer]; !ok {
 		return nil, sol.Errorf("forbidden", "you are no longer paired with "+a.name(peer))
 	}
+	if in.ID != "" {
+		if m, ok := a.lookup(peer, in.ID); ok && m.Me {
+			return map[string]any{"message": m}, nil
+		}
+	}
 	if in.Reply != "" {
 		if _, ok := a.lookup(peer, in.Reply); !ok {
 			return nil, sol.Errorf("not_found", "no message "+in.Reply+" in this conversation")
 		}
+	}
+	var file *fileRef
+	if in.Upload != "" {
+		f, ok := a.uploads.get(in.Upload)
+		if !ok {
+			return nil, sol.Errorf("not_found", "that upload is gone: attach the file again")
+		}
+		file = &f
 	}
 	if c.DryRun {
 		to, n := a.recipients(d, peer)
 		if n == 0 {
 			return nil, sol.Errorf("unavailable", a.name(peer)+" has not opened Raychat yet, so there is no key to encrypt to")
 		}
-		return map[string]any{"dry_run": true, "would": "send an encrypted message to " + a.name(peer), "devices": len(to)}, nil
+		what := "an encrypted message"
+		if hasFile {
+			what = "an encrypted file"
+		}
+		return map[string]any{"dry_run": true, "would": "send " + what + " to " + a.name(peer), "devices": len(to)}, nil
 	}
-	_, id, err := a.seal(ctx, d, peer, op{T: "msg", Text: in.Text, Reply: in.Reply})
+	if in.Path != "" {
+		if file, err = a.fileFromPath(ctx, in.Path, in.Name, in.Kind, in.DurationMS); err != nil {
+			return nil, err
+		}
+	}
+	opts := sealOpts{id: in.ID}
+	if file != nil {
+		// Keep my copy for as long as the message exists, whatever Sol's collector decides.
+		if err := a.api.Pin(ctx, []string{file.Blob}); err != nil {
+			return nil, err
+		}
+		opts.blobs = []string{file.Blob}
+	}
+	_, id, err := a.seal(ctx, d, peer, op{T: "msg", Text: in.Text, Reply: in.Reply, File: file}, opts)
 	if err != nil {
 		return nil, err
 	}
 	m, _ := a.lookup(peer, id)
 	return map[string]any{"message": m}, nil
+}
+
+// fileFromPath encrypts a local file into a blob.
+func (a *App) fileFromPath(ctx context.Context, path, name, kind string, dur int64) (*fileRef, error) {
+	if !filepath.IsAbs(path) {
+		return nil, sol.Errorf("bad_request", "path must be absolute")
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, sol.Errorf("not_found", "cannot open that file")
+	}
+	defer f.Close()
+	if st, err := f.Stat(); err != nil || !st.Mode().IsRegular() {
+		return nil, sol.Errorf("bad_request", "not a regular file")
+	} else if st.Size() > MaxFile {
+		return nil, sol.Errorf("too_large", "files are at most 2 GiB")
+	}
+	ref, err := a.putFile(ctx, f)
+	if err != nil {
+		return nil, err
+	}
+	if name = cleanName(name); name == "" {
+		name = cleanName(filepath.Base(path))
+	}
+	if name == "" {
+		name = "file"
+	}
+	ref.Name, ref.Mime = name, baseMime(mime.TypeByExtension(filepath.Ext(name)))
+	if kind == "voice" {
+		ref.Kind, ref.Dur = "voice", dur
+	}
+	if !ref.valid() {
+		return nil, sol.Errorf("bad_request", "bad file details")
+	}
+	return &ref, nil
+}
+
+func (a *App) actSaveFile(ctx context.Context, c sol.Call) (any, error) {
+	var in struct{ With, From, ID, Path string }
+	if err := c.Decode(&in); err != nil {
+		return nil, sol.Errorf("bad_request", "bad arguments")
+	}
+	d, err := a.directory(ctx)
+	if err != nil {
+		return nil, err
+	}
+	peer, err := a.resolve(d, in.With)
+	if err != nil {
+		return nil, err
+	}
+	m, ok := a.lookup(peer, in.ID)
+	if !ok || m.File == nil {
+		return nil, sol.Errorf("not_found", "no file "+in.ID+" in this conversation")
+	}
+	if c.DryRun {
+		return map[string]any{"dry_run": true, "would": "save " + m.File.Name + " to " + in.Path}, nil
+	}
+	n, err := a.saveFile(ctx, peer, m.From, m.ID, in.Path)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"saved": n, "name": m.File.Name}, nil
 }
 
 // ownMessage finds a message I sent that is not deleted.
@@ -444,7 +585,17 @@ func (a *App) actDelete(ctx context.Context, c sol.Call) (any, error) {
 	if c.DryRun {
 		return map[string]any{"dry_run": true, "would": "delete message " + in.ID + " for everyone"}, nil
 	}
-	if _, _, err := a.seal(ctx, d, peer, op{T: "del", ID: in.ID}); err != nil {
+	opts := sealOpts{}
+	if f, ok := a.fileOf(peer, a.me, in.ID); ok {
+		// The message goes for everyone, so its file does too (copies someone saved are theirs).
+		// Unpin first: while an entry still references the blob, Sol keeps it, and the release
+		// below lets it go at once.
+		opts.release = []string{f.Blob}
+		if err := a.api.Unpin(ctx, opts.release); err != nil {
+			a.logf("raychat: unpin: %v", err)
+		}
+	}
+	if _, _, err := a.seal(ctx, d, peer, op{T: "del", ID: in.ID}, opts); err != nil {
 		return nil, err
 	}
 	return map[string]any{"deleted": in.ID}, nil
@@ -564,6 +715,9 @@ func transcript(h History) string {
 			fmt.Fprintf(&b, "\n## %s\n\n", d)
 		}
 		text := m.Text
+		if m.File != nil {
+			text = strings.TrimSuffix(preview(Message{File: m.File})+": "+text, ": ")
+		}
 		switch {
 		case m.Deleted:
 			text = "*(deleted)*"
