@@ -16,13 +16,13 @@ import (
 // op is the plaintext inside an envelope (design/DESIGN.md "Ops"). A message's id is the id of
 // the envelope that carried its "msg" op; the other ops name a message by that id.
 type op struct {
-	T     string `json:"t"`               // msg, edit, del, read
-	Text  string `json:"text,omitempty"`  // msg, edit
-	Reply string `json:"reply,omitempty"` // msg: the message it answers
-	ID    string `json:"id,omitempty"`    // edit, del: the message
-	Upto  string `json:"upto,omitempty"`  // read: the newest message of the other person read
-	At    string `json:"at,omitempty"`    // read: that message's time (RFC 3339), to order by
-	File  *fileRef `json:"file,omitempty"` // msg: an attachment or voice message (text may then be empty)
+	T     string   `json:"t"`               // msg, edit, del, read
+	Text  string   `json:"text,omitempty"`  // msg, edit
+	Reply string   `json:"reply,omitempty"` // msg: the message it answers
+	ID    string   `json:"id,omitempty"`    // edit, del: the message
+	Upto  string   `json:"upto,omitempty"`  // read: the newest message of the other person read
+	At    string   `json:"at,omitempty"`    // read: that message's time (RFC 3339), to order by
+	File  *fileRef `json:"file,omitempty"`  // msg: an attachment or voice message (text may then be empty)
 }
 
 // message is a folded "msg". Edits and deletes are kept apart and applied when viewed, so the
