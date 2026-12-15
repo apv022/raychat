@@ -1,7 +1,7 @@
 {
   "id": "raychat",
   "name": "Raychat",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "description": "End-to-end encrypted messages with your Sol contacts, peer to peer.",
   "exec": "raychat",
   "ui": "/",

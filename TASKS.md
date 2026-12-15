@@ -83,3 +83,7 @@ physical smoke pass, not proof of repeated Doze, all reconnect cases, or overnig
 
 The chat directory change has only been tested in a desktop browser: check it on Android
 (narrow layout, key arriving late, offline ready contact).
+
+## v0.3.0 candidate on 91cb796
+
+APV confirmed the updated username and real profile icon. Preserve both. The new ensō replaces the launcher and app artwork. Local make check, 6 app and 15 browser helper cases passed. APK certificate and application ID match beta 3. Android 14 emulator upgraded in place and launched. Phone handoff and notifications across sleep and reconnect remain physical checks.
