@@ -12,8 +12,9 @@ function backend() {
     const promise = new Promise((res, j) => {
       rej = j;
       b.uploads.push({ blob, meta });
+      const id = 'u' + b.uploads.length;
       progress(0.5);
-      if (b.hold) { b.hold.push({ res: () => res({ upload: 'u' + b.uploads.length }), rej }); return; }
+      if (b.hold) { b.hold.push({ res: () => res({ upload: id }), rej }); return; }
       queueMicrotask(() => (b.failUpload ? j(b.failUpload) : res({ upload: 'u' + b.uploads.length })));
     });
     return { promise, abort: () => rej(err('cancelled')) };
@@ -109,4 +110,35 @@ test('helpers', () => {
   assert.ok(sizeText(5 * 1024 * 1024).includes('MB'));
   assert.equal(nameOf({ name: '' , type: 'image/png' }).length > 0, true);
   assert.equal(explain(err('too_large')).retry, false);
+});
+
+test('two files go out in the order they were sent, even when the second uploads first', async () => {
+  const b = backend();
+  b.hold = [];
+  const o = createOutbox(b);
+  const one = o.add({ to: 'bob', file: { blob: new Blob(['1111']), name: 'one.txt', size: 4 } });
+  const two = o.add({ to: 'bob', file: { blob: new Blob(['22']), name: 'two.txt', size: 2 } });
+  b.hold[1].res(); // two.txt finishes uploading first
+  await tick(); await tick();
+  assert.equal(two.state, 'waiting');
+  assert.equal(b.sends.length, 0, 'two waits for one');
+  b.hold[0].res();
+  await tick(); await tick(); await tick(); await tick();
+  assert.deepEqual(b.sends.map((s) => s.upload), ['u1', 'u2']);
+  assert.equal(one.state, 'sent');
+  assert.equal(two.state, 'sent');
+});
+
+test('a failed or removed message does not hold back the next one', async () => {
+  const b = backend();
+  b.hold = [];
+  const o = createOutbox(b);
+  const one = o.add({ to: 'bob', file: { blob: new Blob(['1111']), name: 'one.txt', size: 4 } });
+  const two = o.add({ to: 'bob', text: 'and this' });
+  await tick();
+  assert.equal(two.state, 'waiting');
+  assert.ok(o.cancel(one.id));
+  await tick(); await tick(); await tick();
+  assert.equal(two.state, 'sent');
+  assert.deepEqual(b.sends.map((s) => s.text), ['and this']);
 });

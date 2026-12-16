@@ -29,10 +29,12 @@ import (
 //
 // Media is WebRTC in the UI: audio and video are DTLS-SRTP between the two browsers, the
 // established stack, no crypto of Raychat's own. There is no STUN, no TURN and no public
-// candidate. Each backend takes its UI's one host candidate out of the SDP it sends, and the two
-// backends carry the UIs' UDP packets over one Sol stream (Dial) between the two devices: each
-// UI sees one remote candidate, a relay socket of its own backend bound to the UI's own address,
-// which answers only that UI. What Sol (and any Sol relay) sees of a call is a stream between two
+// candidate. Each backend takes every candidate out of the SDP it sends, and the two backends
+// carry the UIs' UDP packets over one Sol stream (Dial) between the two devices: each UI sees one
+// remote candidate, a relay socket of its own backend on this machine. The relay takes packets
+// only from this machine, and only from addresses that sent an ICE check carrying its own UI's
+// username fragment (browsers hide their address behind an mDNS name, so the ufrag, not the
+// address, is how the relay knows its UI). What Sol (and any Sol relay) sees of a call is a stream between two
 // devices of two paired people, its timing and its size; it carries SRTP it cannot open.
 //
 // The device that offered, or the one that answered, must accept Sol streams: Android's
@@ -291,8 +293,8 @@ func callLabel(c *CallInfo, mine bool) string {
 
 var candRe = regexp.MustCompile(`(?m)^a=candidate:\S+ 1 (?i:udp) \d+ (\S+) (\d+) typ host\b.*$`)
 
-// hostCandidate is the UI's IPv4 UDP host candidate for component 1: where its packets come from
-// and go to. mDNS (.local), IPv6 and loopback-only setups are not used.
+// hostCandidate is the UI's IPv4 UDP host candidate for component 1, when its SDP shows one.
+// Browsers often hide it behind an mDNS name (.local); then there is none and uiSide picks.
 func hostCandidate(sdp string) (*net.UDPAddr, error) {
 	for _, m := range candRe.FindAllStringSubmatch(sdp, -1) {
 		ip := net.ParseIP(m[1]).To4()
@@ -302,7 +304,77 @@ func hostCandidate(sdp string) (*net.UDPAddr, error) {
 		}
 		return &net.UDPAddr{IP: ip, Port: port}, nil
 	}
-	return nil, sol.Errorf("unavailable", "this device has no network address for the call (connect to a network and try again)")
+	return nil, sol.Errorf("unavailable", "no IPv4 host candidate")
+}
+
+var ufragRe = regexp.MustCompile(`(?m)^a=ice-ufrag:(\S+)`)
+
+// uiSide is what the backend takes from its own UI's SDP: the ICE username fragment its
+// connectivity checks carry (how the relay knows the UI's packets), and the local address to
+// put the relay socket on: the UI's own host address when the SDP shows it, else this machine's
+// main IPv4 address (the UI runs on this same machine), else loopback.
+func uiSide(sdp string) (net.IP, string, error) {
+	m := ufragRe.FindStringSubmatch(sdp)
+	if m == nil {
+		return nil, "", sol.Errorf("bad_request", "the call description has no ICE credentials")
+	}
+	if ui, err := hostCandidate(sdp); err == nil {
+		return ui.IP, m[1], nil
+	}
+	return mainIP(), m[1], nil
+}
+
+// mainIP is the IPv4 address this machine would use toward the internet (nothing is sent to
+// find it), or loopback when it has none.
+func mainIP() net.IP {
+	if c, err := net.Dial("udp4", "198.51.100.1:9"); err == nil {
+		defer c.Close()
+		if a, ok := c.LocalAddr().(*net.UDPAddr); ok && a.IP.To4() != nil && !a.IP.IsUnspecified() {
+			return a.IP.To4()
+		}
+	}
+	return net.IPv4(127, 0, 0, 1).To4()
+}
+
+// localIPs are this machine's own addresses: the relay only takes packets that come from it.
+func localIPs() []net.IP {
+	out := []net.IP{net.IPv4(127, 0, 0, 1)}
+	if addrs, err := net.InterfaceAddrs(); err == nil {
+		for _, a := range addrs {
+			if n, ok := a.(*net.IPNet); ok {
+				out = append(out, n.IP)
+			}
+		}
+	}
+	return out
+}
+
+// stunUser is the USERNAME of a STUN Binding Request (an ICE connectivity check), or "".
+// A UI's own check reads "<the other side's ufrag>:<the UI's ufrag>".
+func stunUser(p []byte) string {
+	if len(p) < 20 || p[0] != 0 || p[1] != 1 || binary.BigEndian.Uint32(p[4:8]) != 0x2112A442 {
+		return ""
+	}
+	n := int(binary.BigEndian.Uint16(p[2:4]))
+	if 20+n > len(p) {
+		return ""
+	}
+	a := p[20 : 20+n]
+	for len(a) >= 4 {
+		t, l := binary.BigEndian.Uint16(a), int(binary.BigEndian.Uint16(a[2:]))
+		if 4+l > len(a) {
+			return ""
+		}
+		if t == 0x0006 {
+			return string(a[4 : 4+l])
+		}
+		next := 4 + (l+3)&^3
+		if next > len(a) {
+			return ""
+		}
+		a = a[next:]
+	}
+	return ""
 }
 
 // stripCandidates removes every candidate (and end-of-candidates) line, so the SDP sent to the
@@ -353,7 +425,10 @@ type liveCall struct {
 
 	mu        sync.Mutex
 	peerDev   string
-	ui        *net.UDPAddr // the UI's candidate
+	ui        *net.UDPAddr   // where the UI's packets came from last: where the other side's go
+	uis       []*net.UDPAddr // the UI's addresses: each sent a connectivity check with its ufrag
+	ufrag     string         // the UI's ICE username fragment
+	locals    []net.IP       // this machine's addresses
 	relay     *net.UDPConn
 	conn      net.Conn
 	linked    time.Time // when the stream last came up
@@ -405,25 +480,53 @@ func (a *App) callChanged(peer string, r *callRec) {
 	}
 }
 
-// bindRelay (re)binds the relay socket next to the UI's address. lc.mu held.
-func (lc *liveCall) bindRelay(ui *net.UDPAddr) (*net.UDPAddr, error) {
-	if lc.relay != nil && lc.ui != nil && lc.ui.IP.Equal(ui.IP) {
-		lc.ui = ui
+// bindRelay (re)binds the relay socket on ip for a UI whose checks carry ufrag. A new ufrag on
+// the same address (an ICE restart) keeps the socket. lc.mu held.
+func (lc *liveCall) bindRelay(ip net.IP, ufrag string) (*net.UDPAddr, error) {
+	lc.ufrag = ufrag
+	if lc.relay != nil && lc.relay.LocalAddr().(*net.UDPAddr).IP.Equal(ip) {
 		return lc.relay.LocalAddr().(*net.UDPAddr), nil
 	}
-	c, err := net.ListenUDP("udp4", &net.UDPAddr{IP: ui.IP})
+	c, err := net.ListenUDP("udp4", &net.UDPAddr{IP: ip})
 	if err != nil {
 		return nil, sol.Errorf("unavailable", "cannot open a local socket for the call")
 	}
 	if lc.relay != nil {
 		lc.relay.Close()
 	}
-	lc.relay, lc.ui = c, ui
+	lc.relay, lc.ui, lc.uis, lc.locals = c, nil, nil, localIPs()
 	go lc.fromUI(c)
 	return c.LocalAddr().(*net.UDPAddr), nil
 }
 
-// fromUI carries the UI's packets into the stream. Anything not from the UI's own address is
+// fromUILocked says whether a packet from src is the UI's: src already sent a connectivity
+// check with the UI's ufrag, or this packet is one (from this machine). lc.mu held.
+func (lc *liveCall) fromUILocked(src *net.UDPAddr, p []byte) bool {
+	for _, u := range lc.uis {
+		if u.IP.Equal(src.IP) && u.Port == src.Port {
+			lc.ui = u
+			return true
+		}
+	}
+	u := stunUser(p)
+	i := strings.LastIndexByte(u, ':')
+	if i < 0 || lc.ufrag == "" || u[i+1:] != lc.ufrag || len(lc.uis) >= 8 {
+		return false
+	}
+	local := false
+	for _, ip := range lc.locals {
+		local = local || ip.Equal(src.IP)
+	}
+	if !local {
+		return false
+	}
+	a := &net.UDPAddr{IP: append(net.IP(nil), src.IP...), Port: src.Port}
+	lc.uis = append(lc.uis, a)
+	lc.ui = a
+	return true
+}
+
+// fromUI carries the UI's packets into the stream. Anything not from the UI is
 // dropped: the socket answers nobody else.
 func (lc *liveCall) fromUI(c *net.UDPConn) {
 	buf := make([]byte, maxPacket+64)
@@ -434,8 +537,8 @@ func (lc *liveCall) fromUI(c *net.UDPConn) {
 			return
 		}
 		lc.mu.Lock()
-		ui, conn := lc.ui, lc.conn
-		ok := ui != nil && src.IP.Equal(ui.IP) && src.Port == ui.Port && n <= maxPacket
+		conn := lc.conn
+		ok := n <= maxPacket && lc.fromUILocked(src, buf[:n])
 		if ok {
 			lc.gotFromUI = true
 		}
@@ -736,7 +839,7 @@ func (a *App) actCall(ctx context.Context, c sol.Call) (any, error) {
 	if err := c.Decode(&in); err != nil || len(in.SDP) > maxSDP || in.SDP == "" {
 		return nil, sol.Errorf("bad_request", "give to and sdp")
 	}
-	ui, err := hostCandidate(in.SDP)
+	ip, ufrag, err := uiSide(in.SDP)
 	if err != nil {
 		return nil, err
 	}
@@ -757,7 +860,7 @@ func (a *App) actCall(ctx context.Context, c sol.Call) (any, error) {
 	id := newID()
 	lc := a.newLive(id, peer, true, in.Video)
 	lc.mu.Lock()
-	_, err = lc.bindRelay(ui)
+	_, err = lc.bindRelay(ip, ufrag)
 	lc.mu.Unlock()
 	if err != nil {
 		lc.close("failed")
@@ -788,7 +891,7 @@ func (a *App) actAnswer(ctx context.Context, c sol.Call) (any, error) {
 	if err := c.Decode(&in); err != nil || !idRe.MatchString(in.ID) || in.SDP == "" || len(in.SDP) > maxSDP {
 		return nil, sol.Errorf("bad_request", "give id and sdp")
 	}
-	ui, err := hostCandidate(in.SDP)
+	ip, ufrag, err := uiSide(in.SDP)
 	if err != nil {
 		return nil, err
 	}
@@ -810,7 +913,7 @@ func (a *App) actAnswer(ctx context.Context, c sol.Call) (any, error) {
 	lc.mu.Lock()
 	lc.peerDev = r.dev
 	lc.dial = r.dialable
-	relay, err := lc.bindRelay(ui)
+	relay, err := lc.bindRelay(ip, ufrag)
 	lc.mu.Unlock()
 	if err != nil {
 		lc.close("failed")
@@ -833,7 +936,7 @@ func (a *App) actUpdate(ctx context.Context, c sol.Call) (any, error) {
 	if lc == nil {
 		return nil, sol.Errorf("not_found", "no such call on this device")
 	}
-	ui, err := hostCandidate(in.SDP)
+	ip, ufrag, err := uiSide(in.SDP)
 	if err != nil {
 		return nil, err
 	}
@@ -842,7 +945,7 @@ func (a *App) actUpdate(ctx context.Context, c sol.Call) (any, error) {
 		lc.mu.Unlock()
 		return nil, sol.Errorf("conflict", "the call has ended")
 	}
-	relay, err := lc.bindRelay(ui)
+	relay, err := lc.bindRelay(ip, ufrag)
 	lc.seq++
 	seq := lc.seq
 	lc.mu.Unlock()

@@ -7,6 +7,7 @@ import { toast, contextMenu, showMenu } from '/kit/kit.js';
 import { layout, listTime, clock, snippet, sendsOnKey, split, matches, labels, chatLine, presence, isChat } from '/lib.js';
 import { createRecorder, createPlayer, liveWave, waveBytes, dur } from '/voice.js';
 import { createOutbox, xhrUpload, sizeText, nameOf } from '/outbox.js';
+import { createCall, callText, endWords, mmss } from '/call.js';
 
 const $ = (id) => document.getElementById(id);
 const $app = $('app'), $convs = $('convs'), $q = $('q'), $chat = $('chat'), $none = $('none');
@@ -205,7 +206,7 @@ function renderChat() {
   if (h.unreadable) notes.push(html`<div class="banner muted">${h.unreadable === 1 ? '1 earlier message was' : `${h.unreadable} earlier messages were`} sealed before this device was set up, so it can't be read here. Your other devices can read it.</div>`);
   if (h.more) notes.push(html`<p class="muted center">Older messages are not shown. Export the conversation to see everything.</p>`);
   render($notes, html`${notes}`);
-  const mine = h.messages.filter((m) => m.me && !m.deleted);
+  const mine = h.messages.filter((m) => m.me && !m.deleted && !m.call);
   const lastMine = mine[mine.length - 1]?.id;
   const shown = new Set(h.messages.map((m) => m.id));
   outbox.settle(shown);
@@ -222,6 +223,7 @@ function renderChat() {
   $('send').disabled = !can;
   $('attach').disabled = !can;
   $('mic').disabled = !can;
+  renderCallButtons();
   $text.placeholder = can ? 'Message' : !h.contact ? 'Not paired, so you can only read' : 'Waiting for a Raychat key';
   renderCtx();
   renderTray();
@@ -364,6 +366,7 @@ function outgoing(it) {
 }
 
 function bubble({ msg: m, first, last }, isLastMine) {
+  if (m.call) return callRow(m);
   const q = m.reply ? byId(m.reply) : null;
   const status = isLastMine ? (state.hist.read_by_them === m.id ? 'Read' : 'Sent') : '';
   const kind = m.file && !m.deleted ? ' has-' + m.file.kind : '';
@@ -387,6 +390,7 @@ $msgs.addEventListener('click', (e) => {
 
 function menuFor(m) {
   if (!m || m.deleted) return [];
+  if (m.call) return canCall() ? [{ label: m.call.video ? 'Video call back' : 'Call back', icon: m.call.video ? 'video' : 'rc-call', onSelect: () => startCall(m.call.video) }] : [];
   const can = state.hist.contact && state.hist.ready;
   const items = [
     { label: 'Reply', icon: 'back', disabled: !can, onSelect: () => { state.editing = null; state.reply = m; renderCtx(); $text.focus(); } },
@@ -717,6 +721,210 @@ function takeShared() {
   renderButtons();
 }
 
+
+// ---------- calls ----------
+//
+// One call at a time, one to one (ui/call.js runs it). Calls show in the conversation as a row
+// ("Video call, 1:02", "Missed voice call") with Call back. An incoming call fills the window
+// with Accept and Decline; the backend already rang (a notification) when the page was closed.
+
+const $callview = $('callview'), $callInfo = $('call-info'), $callCtl = $('call-ctl'), $callNote = $('call-note');
+const $remoteV = $('call-remote'), $remoteA = $('call-audio'), $localV = $('call-local');
+const android = globalThis.RaychatAndroid || null;
+const calls = createCall({ call, RTC: globalThis.RTCPeerConnection, media: navigator.mediaDevices, bridge: android, onChange: () => renderCall() });
+globalThis.raychatCall = calls; // for the browser tests' checks (its tracks and media stats)
+let incoming = []; // calls ringing for me (raychat.calls), newest last
+let dismissed = new Set(); // incoming calls this device can't answer and the person closed
+let checkTimer = 0, tickTimer = 0, closeTimer = 0;
+
+const canCall = () => !!(state.hist?.contact && state.hist?.ready) && !!globalThis.RTCPeerConnection && !!navigator.mediaDevices;
+const inCall = () => !['idle', 'ended'].includes(calls.state.phase);
+
+function renderCallButtons() {
+  const ok = canCall() && !inCall();
+  for (const id of ['call-voice', 'call-video']) {
+    const b = $(id);
+    b.disabled = !ok;
+    b.hidden = !state.hist?.contact;
+  }
+}
+
+function startCall(video) {
+  const h = state.hist;
+  if (!h || !canCall() || inCall()) return;
+  rec.leave('hidden'); // a voice message being recorded stops: the call needs the mic
+  calls.start(h.person, h.name, video);
+}
+$('call-voice').addEventListener('click', () => startCall(false));
+$('call-video').addEventListener('click', () => startCall(true));
+$msgs.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-callback]');
+  if (b) startCall(b.dataset.callback === 'video');
+});
+
+function callRow(m) {
+  const c = m.call;
+  const bad = !m.me && ['missed', 'cancelled'].includes(c.state);
+  const icon = c.video ? 'video' : 'rc-call';
+  return html`<div class="msg callrow ${m.me ? 'me' : 'them'} first last" data-id="${m.id}">
+    <div class="callnote ${bad ? 'missed' : ''}" tabindex="0">
+      <sol-icon name="${icon}"></sol-icon>
+      <span class="callnote-text"><strong>${callText(c, m.me)}</strong><small>${clock(m.time)}${c.device === 'other' ? ' · answered on another device' : ''}</small></span>
+      ${canCall() && !['ringing', 'ongoing'].includes(c.state) ? html`<button type="button" class="ghost" data-callback="${c.video ? 'video' : 'voice'}">Call back</button>` : ''}
+    </div>
+  </div>`;
+}
+
+async function checkCalls() {
+  clearTimeout(checkTimer);
+  let list;
+  try { list = (await call('raychat.calls', {})).calls || []; } catch { return; }
+  incoming = list.filter((c) => c.dir === 'in' && c.state === 'ringing' && c.id !== calls.state.id && !dismissed.has(c.id));
+  renderCall();
+  // While something rings, look again: it may stop (they hung up, another device answered).
+  if (incoming.length) checkTimer = setTimeout(checkCalls, 1500);
+}
+
+function personOf(id) { return state.convs.find((c) => c.person === id); }
+
+function avatarBig(person, name) {
+  const c = personOf(person);
+  return html`<sol-avatar class="call-avatar" name="${name}" id="${person}" src="${c?.avatar || ''}"></sol-avatar>`;
+}
+
+const PHASE = { starting: 'Starting…', ringing: 'Ringing…', connecting: 'Connecting…', reconnecting: 'Reconnecting…' };
+
+function ctlButton(act, icon, label, extra = '') {
+  return html`<button type="button" class="call-btn ${extra}" data-call="${act}" aria-label="${label}" title="${label}"><sol-icon name="${icon}"></sol-icon><span>${label}</span></button>`;
+}
+
+let shownStream = { remote: null, local: null };
+function renderCall() {
+  const s = calls.state;
+  const ring = !inCall() && s.phase !== 'ended' ? incoming[incoming.length - 1] : null;
+  const show = inCall() || s.phase === 'ended' || !!ring;
+  $callview.hidden = !show;
+  document.body.classList.toggle('in-call', show);
+  clearInterval(tickTimer); tickTimer = 0;
+  if (!show) {
+    if (shownStream.remote || shownStream.local) { $remoteV.srcObject = $remoteA.srcObject = $localV.srcObject = null; shownStream = { remote: null, local: null }; }
+    ringer(false);
+    renderCallButtons();
+    return;
+  }
+  if (ring) {
+    $callview.dataset.phase = 'incoming';
+    $callview.dataset.video = 'false';
+    ringer(true);
+    render($callInfo, html`${avatarBig(ring.peer, ring.name)}<h2 id="call-name">${ring.name}</h2><p>${ring.video ? 'Incoming video call' : 'Incoming voice call'}</p>`);
+    render($callNote, ring.can_answer ? html`` : html`Raychat can't connect two phones directly yet. Answer this call on your computer.`);
+    render($callCtl, ring.can_answer
+      ? html`${ctlButton('decline', 'rc-call-end', 'Decline', 'end')}${ctlButton('accept', 'rc-call', ring.video ? 'Voice only' : 'Accept', 'accept')}${ring.video ? ctlButton('accept-video', 'video', 'Accept', 'accept') : ''}`
+      : html`${ctlButton('decline', 'rc-call-end', 'Decline', 'end')}${ctlButton('dismiss', 'close', 'Not here')}`);
+    $callview.dataset.ring = ring.id;
+    renderCallButtons();
+    return;
+  }
+  ringer(false);
+  $callview.dataset.phase = s.phase;
+  const remote = calls.remote, local = calls.local;
+  if (remote !== shownStream.remote) { $remoteV.srcObject = remote; $remoteA.srcObject = remote; shownStream.remote = remote; }
+  if (local !== shownStream.local) { $localV.srcObject = local; shownStream.local = local; }
+  const peerVideo = !!remote?.getVideoTracks().some((t) => t.readyState === 'live') && s.peerCam && s.phase !== 'ended';
+  $callview.dataset.video = String(peerVideo);
+  $callview.dataset.cam = String(s.cam && s.phase !== 'ended');
+  const status = s.phase === 'connected' ? mmss(Date.now() - s.connectedAt) : s.phase === 'ended' ? endWords(s.reason) : PHASE[s.phase] || '';
+  render($callInfo, html`${peerVideo ? '' : avatarBig(s.peer, s.name)}<h2 id="call-name">${s.name}</h2>
+    <p class="call-status" role="timer">${status}${s.phase === 'connected' && !s.peerMic ? ' · muted' : ''}</p>
+    ${s.code && s.phase !== 'ended' ? html`<p class="call-code" title="Both of you see the same number when nobody is in between"><sol-icon name="lock"></sol-icon> End-to-end encrypted · <span class="mono">${s.code}</span></p>` : ''}`);
+  render($callNote, html`${s.note}`);
+  if (s.phase === 'ended') {
+    render($callCtl, html`${ctlButton('close', 'close', 'Close')}${s.reason !== 'denied' && s.reason !== 'unsupported' ? ctlButton('again', s.video ? 'video' : 'rc-call', 'Call again', 'accept') : ''}`);
+    clearTimeout(closeTimer);
+    if (!s.note) closeTimer = setTimeout(() => { if (calls.state.phase === 'ended') calls.reset(); }, 4000);
+  } else {
+    render($callCtl, html`${ctlButton('mute', s.muted ? 'rc-mic-off' : 'rc-mic', s.muted ? 'Unmute' : 'Mute', s.muted ? 'on' : '')}
+      ${ctlButton('camera', s.cam ? 'video' : 'rc-video-off', s.cam ? 'Camera off' : 'Camera on', s.cam ? '' : 'on')}
+      ${s.cam ? ctlButton('switch', 'rc-switch', 'Switch camera') : ''}
+      ${android?.callAudio ? ctlButton('speaker', 'rc-speaker', 'Speaker', s.speaker ? 'on' : '') : ''}
+      ${ctlButton('end', 'rc-call-end', 'End', 'end')}`);
+    if (s.phase === 'connected') tickTimer = setInterval(() => { const t = $callInfo.querySelector('.call-status'); if (t) t.textContent = mmss(Date.now() - calls.state.connectedAt) + (calls.state.peerMic ? '' : ' · muted'); }, 1000);
+  }
+  for (const v of [$remoteV, $localV, $remoteA]) if (v.srcObject && v.paused) v.play().catch(() => {});
+  renderCallButtons();
+}
+
+$callCtl.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-call]');
+  if (!b) return;
+  const s = calls.state;
+  const ring = incoming.find((c) => c.id === $callview.dataset.ring);
+  switch (b.dataset.call) {
+    case 'accept': case 'accept-video':
+      if (!ring) return;
+      rec.leave('hidden');
+      incoming = incoming.filter((c) => c !== ring);
+      calls.accept(ring, b.dataset.call === 'accept-video');
+      if (state.cur !== ring.peer && personOf(ring.peer)) open(ring.peer); // the chat is there when the call ends
+      break;
+    case 'decline':
+      if (!ring) return;
+      incoming = incoming.filter((c) => c !== ring);
+      calls.decline(ring);
+      renderCall();
+      break;
+    case 'dismiss':
+      if (!ring) return;
+      dismissed.add(ring.id);
+      incoming = incoming.filter((c) => c !== ring);
+      renderCall();
+      break;
+    case 'mute': calls.toggleMute(); break;
+    case 'camera': calls.toggleCamera(); break;
+    case 'switch': calls.switchCamera(); break;
+    case 'speaker': calls.setSpeaker(!s.speaker); break;
+    case 'end': calls.end(); break;
+    case 'close': clearTimeout(closeTimer); calls.reset(); break;
+    case 'again': { const { peer, name, video } = s; calls.reset(); if (peer && personOf(peer)) calls.start(peer, name, video); break; }
+  }
+});
+// Escape hangs up only an ended call's screen; a live call ends with the End button.
+$callview.addEventListener('keydown', (e) => { if (e.key === 'Escape' && calls.state.phase === 'ended') { calls.reset(); } });
+addEventListener('beforeunload', () => { if (inCall()) calls.end(); });
+// Android's lock-screen ring or notification button answers or declines through the page.
+globalThis.raychatCallAction = async (id, act) => {
+  await checkCalls();
+  const ring = incoming.find((c) => c.id === id);
+  if (!ring) return false;
+  incoming = incoming.filter((c) => c !== ring);
+  if (act === 'decline') calls.decline(ring);
+  else calls.accept(ring, act === 'video');
+  renderCall();
+  return true;
+};
+
+// A soft two-tone ring in the page on computers. On Android the notification rings instead.
+let ringCtx = null, ringLoop = 0;
+function ringer(on) {
+  if (!on || android) { clearInterval(ringLoop); ringLoop = 0; return; }
+  if (ringLoop) return;
+  const beep = () => {
+    try {
+      ringCtx ||= new AudioContext();
+      ringCtx.resume?.();
+      const t = ringCtx.currentTime;
+      for (const [f, at] of [[880, 0], [660, 0.18], [880, 0.6], [660, 0.78]]) {
+        const o = ringCtx.createOscillator(), g = ringCtx.createGain();
+        o.frequency.value = f; o.connect(g); g.connect(ringCtx.destination);
+        g.gain.setValueAtTime(0.0001, t + at); g.gain.exponentialRampToValueAtTime(0.12, t + at + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + at + 0.16);
+        o.start(t + at); o.stop(t + at + 0.17);
+      }
+    } catch { /* no audio: the screen still shows the call */ }
+  };
+  beep();
+  ringLoop = setInterval(beep, 2500);
+}
+
 // ---------- data ----------
 
 async function refreshList() {
@@ -737,7 +945,7 @@ async function refreshList() {
 let pending = 0;
 function changed() {
   clearTimeout(pending);
-  pending = setTimeout(() => { refreshList(); if (state.cur) loadHistory(); }, 60);
+  pending = setTimeout(() => { refreshList(); if (state.cur) loadHistory(); checkCalls(); }, 60);
 }
 events({ people: true }, (ev) => { if (ev.type !== 'theme') changed(); });
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && state.hist?.unread) loadHistory(); });
@@ -778,6 +986,7 @@ function openFromHash() {
 addEventListener('hashchange', openFromHash);
 await refreshList();
 openFromHash();
+checkCalls();
 
 // ---------- staying at the newest message ----------
 //

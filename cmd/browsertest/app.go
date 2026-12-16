@@ -77,6 +77,9 @@ func newAppServer(ctx context.Context, results chan<- string) (http.Handler, fun
 		p := s.people[name]
 		a := raychat.New(p.Devices[0].Client(raychat.AppID), cfg)
 		p.Install(m, a.Handler())
+		// Calls: the other device's backend reaches this one over a Sol stream (in Sol, the
+		// app's handler accepts it; memsol hands it over directly).
+		p.OnDial(raychat.AppID, a.ServeStream)
 		return a, a.Start(ctx)
 	}
 	stop := func() {

@@ -84,6 +84,8 @@ export function createOutbox(deps) {
 
   async function run(it) {
     it.error = ''; it.canRetry = true;
+    let finish;
+    it.done = new Promise((r) => { finish = r; });
     try {
       if (it.file && !it.upload) {
         it.state = 'uploading'; it.progress = 0; emit();
@@ -95,6 +97,12 @@ export function createOutbox(deps) {
         it.upload = r.upload;
         it.progress = 1;
       }
+      // Uploads run side by side, but messages go out in the order they were sent: wait for
+      // the one before (sent, failed or removed) so two files never arrive swapped.
+      const prev = it.prev;
+      it.prev = null;
+      if (prev?.done && !['sent', 'failed'].includes(prev.state)) { it.state = 'waiting'; emit(); await prev.done; }
+      if (it.state === 'cancelled') return;
       it.state = 'sending'; emit();
       const args = { to: it.to, id: it.id };
       if (it.text) args.text = it.text;
@@ -112,6 +120,8 @@ export function createOutbox(deps) {
       const x = explain(e);
       it.state = 'failed'; it.error = x.text; it.canRetry = x.retry;
       emit();
+    } finally {
+      finish();
     }
   }
 
@@ -123,6 +133,7 @@ export function createOutbox(deps) {
     add(m) {
       const it = { id: newId(deps.rand), to: m.to, text: m.text || '', reply: m.reply || '', file: m.file || null, upload: m.upload || null,
         state: 'queued', progress: 0, error: '', canRetry: true, abort: null, time: new Date().toISOString() };
+      it.prev = items.filter((i) => i.to === it.to && i.done).at(-1) || null;
       items.push(it);
       run(it);
       return it;
@@ -148,6 +159,6 @@ export function createOutbox(deps) {
     /** The items for one conversation, oldest first. */
     for: (peer) => items.filter((i) => i.to === peer),
     get: find,
-    get busy() { return items.some((i) => i.state === 'uploading' || i.state === 'sending'); },
+    get busy() { return items.some((i) => i.state === 'uploading' || i.state === 'sending' || i.state === 'waiting'); },
   };
 }

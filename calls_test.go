@@ -1,6 +1,7 @@
 package raychat
 
 import (
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -13,8 +14,11 @@ import (
 
 // browser stands in for a UI's WebRTC stack: one UDP socket, the host candidate of its SDP.
 type browser struct {
-	t    *testing.T
-	conn *net.UDPConn
+	t     *testing.T
+	conn  *net.UDPConn
+	ufrag string
+	mdns  bool // hide the host candidate behind an mDNS name, as Chrome does
+	said  map[string]bool
 }
 
 func newBrowser(t *testing.T) *browser {
@@ -23,26 +27,55 @@ func newBrowser(t *testing.T) *browser {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { c.Close() })
-	return &browser{t: t, conn: c}
+	return &browser{t: t, conn: c, ufrag: fmt.Sprintf("u%d", c.LocalAddr().(*net.UDPAddr).Port), said: map[string]bool{}}
+}
+
+// check is a STUN Binding Request, as an ICE connectivity check, with USERNAME user.
+func check(user string) []byte {
+	l := len(user)
+	pad := (l + 3) &^ 3
+	p := make([]byte, 20+4+pad)
+	p[1] = 1
+	binary.BigEndian.PutUint16(p[2:], uint16(4+pad))
+	binary.BigEndian.PutUint32(p[4:], 0x2112A442)
+	binary.BigEndian.PutUint16(p[20:], 0x0006)
+	binary.BigEndian.PutUint16(p[22:], uint16(l))
+	copy(p[24:], user)
+	return p
 }
 
 // sdp is a minimal SDP with this browser's candidate and a DTLS fingerprint.
 func (b *browser) sdp(fp string) string {
 	a := b.conn.LocalAddr().(*net.UDPAddr)
+	host := a.IP.String()
+	if b.mdns {
+		host = "4b1e9c6a-1f6e-4a52-9d2b-3c1d9e0f7a11.local"
+	}
 	return strings.Join([]string{"v=0", "o=- 1 2 IN IP4 127.0.0.1", "s=-", "t=0 0", "a=group:BUNDLE 0",
-		"m=audio 9 UDP/TLS/RTP/SAVPF 111", "c=IN IP4 0.0.0.0", "a=mid:0", "a=fingerprint:sha-256 " + fp,
-		fmt.Sprintf("a=candidate:842163049 1 udp 2122260223 %s %d typ host generation 0", a.IP, a.Port),
+		"m=audio 9 UDP/TLS/RTP/SAVPF 111", "c=IN IP4 0.0.0.0", "a=mid:0", "a=ice-ufrag:" + b.ufrag, "a=ice-pwd:synthetic-password-0123456789",
+		"a=fingerprint:sha-256 " + fp,
+		fmt.Sprintf("a=candidate:842163049 1 udp 2122260223 %s %d typ host generation 0", host, a.Port),
 		"a=candidate:1 1 udp 2122260223 fe80::1 5000 typ host",
 		"a=end-of-candidates", ""}, "\r\n")
 }
 
-// sendTo sends one packet to a candidate line's address.
+// sendTo sends one packet to a candidate line's address, after a connectivity check the first
+// time (as a browser does: checks come before media).
 func (b *browser) sendTo(cand, payload string) {
 	b.t.Helper()
 	f := strings.Fields(cand)
 	addr, err := net.ResolveUDPAddr("udp4", net.JoinHostPort(f[4], f[5]))
 	if err != nil {
 		b.t.Fatal(err)
+	}
+	if !b.said[cand] {
+		b.said[cand] = true
+		if _, err := b.conn.WriteToUDP(check("peer:"+b.ufrag), addr); err != nil {
+			b.t.Fatal(err)
+		}
+	}
+	if payload == "" {
+		return
 	}
 	if _, err := b.conn.WriteToUDP([]byte(payload), addr); err != nil {
 		b.t.Fatal(err)
@@ -54,11 +87,15 @@ func (b *browser) recv() (string, *net.UDPAddr) {
 	b.t.Helper()
 	_ = b.conn.SetReadDeadline(time.Now().Add(3 * time.Second))
 	buf := make([]byte, 2000)
-	n, from, err := b.conn.ReadFromUDP(buf)
-	if err != nil {
-		b.t.Fatalf("no packet: %v", err)
+	for {
+		n, from, err := b.conn.ReadFromUDP(buf)
+		if err != nil {
+			b.t.Fatalf("no packet: %v", err)
+		}
+		if stunUser(buf[:n]) == "" { // the other browser's checks pass through too
+			return string(buf[:n]), from
+		}
 	}
-	return string(buf[:n]), from
 }
 
 func calls(n *node) []CallState {
@@ -86,6 +123,9 @@ const fpB = "BB:11:22:33:44:55:66:77:88:99:00:AA:BB:CC:DD:EE:FF:00:11:22:33:44:5
 // relay carries packets both ways between the two browsers and answers nobody else.
 func checkMedia(t *testing.T, ba, bb *browser, candA, candB string) {
 	t.Helper()
+	// Both start with connectivity checks, as browsers do: that is how each relay learns its UI.
+	ba.sendTo(candA, "")
+	bb.sendTo(candB, "")
 	var got string
 	deadline := time.Now().Add(5 * time.Second)
 	for got != "from alice" {
@@ -96,7 +136,7 @@ func checkMedia(t *testing.T, ba, bb *browser, candA, candB string) {
 		_ = bb.conn.SetReadDeadline(time.Now().Add(200 * time.Millisecond))
 		buf := make([]byte, 100)
 		n, _, err := bb.conn.ReadFromUDP(buf)
-		if err == nil {
+		if err == nil && stunUser(buf[:n]) == "" {
 			got = string(buf[:n])
 		}
 	}
@@ -113,6 +153,7 @@ func TestCallEndToEnd(t *testing.T) {
 	streams(a, alice)
 	streams(b, bob)
 	ba, bb := newBrowser(t), newBrowser(t)
+	bb.mdns = true // bob's browser hides its address, as Chrome does: his relay knows it by its ufrag
 
 	id := alice.must("raychat.call", map[string]any{"to": "Bob", "sdp": ba.sdp(fpA), "video": true})["id"].(string)
 	if c, _ := callIn(alice, id); c.State != "ringing" || c.Dir != "out" || c.Candidate != "" {
@@ -143,11 +184,15 @@ func TestCallEndToEnd(t *testing.T) {
 	checkMedia(t, ba, bb, out.Candidate, candB)
 	eventually(t, "connected", func() bool { c, _ := callIn(alice, id); return c.State == "connected" })
 
-	// A stranger's packet to bob's relay goes nowhere.
+	// A stranger's packet to bob's relay goes nowhere, even after a check with another ufrag.
 	stranger := newBrowser(t)
 	stranger.sendTo(candB, "spoof")
 	ba.sendTo(out.Candidate, "after spoof")
-	if p, _ := bb.recv(); p != "after spoof" {
+	p, _ := bb.recv()
+	for p == "from alice" { // left over from checkMedia's retries
+		p, _ = bb.recv()
+	}
+	if p != "after spoof" {
 		t.Fatalf("bob got %q", p)
 	}
 
@@ -274,7 +319,25 @@ func TestSDPHelpers(t *testing.T) {
 		t.Fatalf("%q", s)
 	}
 	if _, err := hostCandidate("v=0\r\na=candidate:1 1 udp 1 abcd.local 5 typ host\r\n"); err == nil {
-		t.Fatal("an mDNS-only SDP has no usable address")
+		t.Fatal("an mDNS-only SDP has no host address")
+	}
+	// The relay goes on the UI's own address when it shows, else on this machine's main one.
+	if ip, uf, err := uiSide(sdp + "a=ice-ufrag:Ab3d\r\n"); err != nil || ip.String() != "10.0.0.2" || uf != "Ab3d" {
+		t.Fatalf("%v %q %v", ip, uf, err)
+	}
+	if ip, uf, err := uiSide("a=ice-ufrag:Zz9y\r\na=candidate:1 1 udp 1 abcd.local 5 typ host\r\n"); err != nil || ip.To4() == nil || uf != "Zz9y" {
+		t.Fatalf("%v %q %v", ip, uf, err)
+	}
+	if _, _, err := uiSide("v=0\r\n"); err == nil {
+		t.Fatal("an SDP without ICE credentials is refused")
+	}
+	if u := stunUser(check("abcd:efgh")); u != "abcd:efgh" {
+		t.Fatalf("%q", u)
+	}
+	for _, p := range [][]byte{nil, []byte("not stun at all, just media bytes"), check("x")[:22], append(check("ab:cd")[:20], 0, 6, 0, 200)} {
+		if u := stunUser(p); u != "" {
+			t.Fatalf("%q from %x", u, p)
+		}
 	}
 	a, b := securityCode("a=fingerprint:sha-256 AA:BB", "a=fingerprint:sha-256 cc:dd"), securityCode("a=fingerprint:sha-256 CC:DD", "a=fingerprint:sha-256 aa:bb")
 	if a == "" || a != b || len(a) != 9 {

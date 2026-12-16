@@ -40,9 +40,10 @@ body { background: var(--canvas); color: var(--label); font-family: var(--font-u
 .chat-head { display: flex; align-items: center; gap: var(--space-2); min-height: var(--bar-h); padding: 0 var(--space-3); border-bottom: var(--hairline) solid var(--separator); }
 #back { display: none; }
 .who { display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
-.who span { display: flex; flex-direction: column; min-width: 0; }
-.who small { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-caption); }
-.who small sol-icon { --size: 12px; }
+.who > span { display: flex; flex-direction: column; min-width: 0; }
+.who strong, .who small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.who small { display: block; font-size: var(--fs-caption); }
+.who small sol-icon { --size: 12px; vertical-align: -1px; margin-inline-end: 2px; }
 
 .scroll { flex: 1; overflow-y: auto; padding: var(--space-3) var(--space-4); }
 #notes { display: flex; flex-direction: column; gap: var(--space-2); margin-bottom: var(--space-2); }
@@ -163,3 +164,55 @@ body { background: var(--canvas); color: var(--label); font-family: var(--font-u
 .out-state progress { width: 80px; height: 4px; }
 button.link { padding: 0; border: 0; background: none; color: var(--tint); font: inherit; text-decoration: underline; cursor: pointer; }
 .out-state.failed button.link { color: inherit; }
+
+/* ---- calls: rows in the conversation ---- */
+.msg.callrow { align-self: center; align-items: center; max-width: 100%; margin: var(--space-2) 0; }
+.callnote { display: flex; align-items: center; gap: var(--space-3); padding: 6px 6px 6px 14px; border-radius: 16px; background: var(--surface); box-shadow: 0 0 0 var(--hairline) var(--separator); outline: none; }
+.callnote:focus-visible { box-shadow: 0 0 0 2px var(--focus-ring); }
+.callnote > sol-icon { --size: 18px; color: var(--label-2); flex: none; }
+.callnote.missed > sol-icon, .callnote.missed strong { color: var(--red, #e5484d); }
+.callnote-text { display: flex; flex-direction: column; line-height: 1.25; padding-inline-end: 8px; }
+.callnote-text strong { font-size: var(--fs-subhead); font-weight: 600; }
+.callnote-text small { color: var(--label-2); font-size: var(--fs-caption); }
+.callnote button { min-height: 32px; padding: 0 12px; font-size: var(--fs-footnote); }
+#call-voice, #call-video { color: var(--label-2); }
+#call-voice:hover:not(:disabled), #call-video:hover:not(:disabled) { color: var(--tint); }
+.chat-head [hidden] { display: none !important; }
+
+/* ---- calls: the call screen ----
+ * Dark in both themes on purpose: faces and video read best on black, and the screen is plainly
+ * a call, not a page. Video fills it; without video the person's picture sits in the middle. */
+.callview { position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; align-items: center; justify-content: space-between;
+  padding: calc(var(--space-6, 32px) + env(safe-area-inset-top)) var(--space-4) calc(var(--space-5) + env(safe-area-inset-bottom));
+  background: radial-gradient(120% 80% at 50% 0%, #2a2d36 0%, #121318 60%, #0b0c0f 100%); color: #f4f5f7; overflow: hidden; }
+.callview[hidden] { display: none; }
+.call-remote { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: #000; display: none; }
+.callview[data-video="true"] .call-remote { display: block; }
+.call-local { position: absolute; z-index: 2; right: var(--space-4); bottom: calc(132px + env(safe-area-inset-bottom)); width: min(28vw, 180px); aspect-ratio: 3 / 4; object-fit: cover; border-radius: 14px; background: #000; box-shadow: 0 6px 24px rgba(0, 0, 0, .45); transform: scaleX(-1); display: none; }
+.callview[data-cam="true"] .call-local { display: block; }
+.call-info { position: relative; z-index: 1; display: flex; flex-direction: column; align-items: center; gap: var(--space-2); margin-top: 8vh; text-align: center; }
+.callview[data-video="true"] .call-info { margin-top: 0; align-self: flex-start; align-items: flex-start; text-align: start; padding: 8px 12px; border-radius: 14px; background: rgba(0, 0, 0, .35); backdrop-filter: blur(12px); }
+.call-info h2 { margin: 0; font-size: var(--fs-title-1, 28px); font-weight: 600; }
+.callview[data-video="true"] .call-info h2 { font-size: var(--fs-headline); }
+.call-info p { margin: 0; color: rgba(244, 245, 247, .75); font-size: var(--fs-subhead); font-variant-numeric: tabular-nums; }
+.call-avatar { --size: 112px; margin-bottom: var(--space-3); }
+.callview[data-phase="incoming"] .call-avatar, .callview[data-phase="ringing"] .call-avatar { animation: callpulse 2s ease-in-out infinite; border-radius: 50%; }
+@keyframes callpulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(255, 255, 255, .25); } 50% { box-shadow: 0 0 0 18px rgba(255, 255, 255, 0); } }
+.call-code { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-footnote) !important; }
+.call-code sol-icon { --size: 13px; }
+.call-code .mono { font-family: var(--font-mono); letter-spacing: .06em; }
+.call-note { position: relative; z-index: 1; max-width: 420px; margin: auto 0 var(--space-4); color: rgba(244, 245, 247, .85); font-size: var(--fs-subhead); text-align: center; }
+.call-note:empty { display: none; }
+.call-ctl { position: relative; z-index: 3; display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-4); }
+.call-btn { display: flex; flex-direction: column; align-items: center; gap: 6px; min-width: 64px; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-size: var(--fs-caption); cursor: pointer; }
+.call-btn sol-icon { --size: 26px; display: inline-flex; align-items: center; justify-content: center; width: 60px; height: 60px; border-radius: 50%; background: rgba(255, 255, 255, .16); backdrop-filter: blur(12px); transition: background .15s; }
+.call-btn:hover sol-icon { background: rgba(255, 255, 255, .26); }
+.call-btn:focus-visible { outline: none; }
+.call-btn:focus-visible sol-icon { box-shadow: 0 0 0 3px var(--focus-ring); }
+.call-btn.on sol-icon { background: #f4f5f7; color: #121318; }
+.call-btn.end sol-icon { background: #e5484d; color: #fff; }
+.call-btn.end:hover sol-icon { background: #d23b40; }
+.call-btn.accept sol-icon { background: #30a46c; color: #fff; }
+.call-btn.accept:hover sol-icon { background: #2b9561; }
+body.in-call { overflow: hidden; }
+@media (max-width: 760px) { .call-ctl { gap: var(--space-3); } .call-btn sol-icon { width: 56px; height: 56px; } }

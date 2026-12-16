@@ -9,6 +9,7 @@
 // The real Raychat UI against an in-memory Sol (cmd/browsertest/app.go), driven in an iframe:
 // the link contract of Sol's person page (#<person id>) and Sol profile changes.
 import { test, assert, run } from '/kit/testing.js';
+import { createCall } from '/call.js';
 
 const ctl = (path) => fetch('/__ctl/' + path).then((r) => { if (!r.ok) throw new Error(path); return r; });
 const ids = await ctl('ids').then((r) => r.json());
@@ -17,7 +18,7 @@ const until = async (what, fn, ms = 6000) => {
   for (;;) {
     let v; try { v = fn(); } catch { v = null; }
     if (v) return v;
-    if (Date.now() > end) throw new Error('timed out waiting for ' + what + (frame?.contentDocument?.querySelector('.msg.pending') ? ' (on its way: ' + frame.contentDocument.querySelector('.msg.pending').textContent.replace(/\s+/g, ' ').trim() + ')' : '') + (frame?.contentDocument?.querySelector('#voice:not([hidden])') ? ' (voice bar: ' + frame.contentDocument.querySelector('#voice').textContent.replace(/\s+/g, ' ').trim() + ')' : ''));
+    if (Date.now() > end) throw new Error('timed out waiting for ' + what + (frame?.contentDocument?.querySelector('.msg.pending') ? ' (on its way: ' + frame.contentDocument.querySelector('.msg.pending').textContent.replace(/\s+/g, ' ').trim() + ')' : '') + (frame?.contentDocument?.querySelector('#callview:not([hidden])') ? ' (call screen ' + frame.contentDocument.querySelector('#callview').dataset.phase + ': ' + frame.contentDocument.querySelector('#callview').textContent.replace(/\s+/g, ' ').trim() + ')' : '') + (frame?.contentDocument?.querySelector('#voice:not([hidden])') ? ' (voice bar: ' + frame.contentDocument.querySelector('#voice').textContent.replace(/\s+/g, ' ').trim() + ')' : ''));
     await new Promise((r) => setTimeout(r, 25));
   }
 };
@@ -342,6 +343,114 @@ test('a file and text shared from another app wait in the composer until Send', 
   assert.equal(m.text, 'synthetic shared link text');
   const got = await fetch('/__ctl/get?who=Bob&path=' + encodeURIComponent(m.file.url)).then((r) => r.arrayBuffer());
   assert.equal(await sha(got), await sha(data));
+});
+
+// ---- calls: Alice's real page and Bob's call controller (ui/call.js) in this page ----
+//
+// Both run real WebRTC with Chrome's fake camera and microphone; each backend carries the media
+// packets to the other over the in-memory Sol stream (no STUN, no TURN, nothing public).
+const bobCalls = () => call('Bob', 'raychat.calls', {}).then((o) => o.calls);
+const bobCall = (action, args) => call('Bob', action, args);
+const makeBob = () => createCall({ call: bobCall, RTC: RTCPeerConnection, media: navigator.mediaDevices });
+async function inbound(pc, kind) {
+  let n = 0;
+  (await pc.getStats()).forEach((r) => { if (r.type === 'inbound-rtp' && r.kind === kind) n += r.bytesReceived || 0; });
+  return n;
+}
+const flowing = async (what, pc, kind) => {
+  const a = await inbound(pc, kind);
+  await untilAsync(what, async () => (await inbound(pc, kind)) > a + 500, 8000);
+};
+const aliceCall = () => frame.contentWindow.raychatCall;
+const liveTracks = (stream) => (stream?.getTracks() || []).filter((t) => t.readyState === 'live').length;
+const callRows = () => [...doc().querySelectorAll('#msgs .callnote strong')].map((e) => e.textContent);
+
+test('a voice call from the header rings Bob, connects with matching codes, carries audio both ways, and End turns the mic off', async () => {
+  await openApp(ids.Bob);
+  await until('bob chat', () => inBob());
+  q('#call-voice').click();
+  await until('ringing', () => !q('#callview').hidden && q('#callview').dataset.phase === 'ringing', 8000);
+  assert.ok(q('#call-voice').disabled, 'no second call while one is on');
+  const ring = await untilAsync('Bob rings', async () => (await bobCalls()).find((c) => c.dir === 'in' && c.state === 'ringing'));
+  assert.equal(ring.video, false);
+  assert.ok(ring.can_answer);
+  assert.ok(!/candidate:/.test(ring.remote), 'the offer reached Bob without Alice\'s addresses');
+  const bob = makeBob();
+  await bob.accept(ring, false);
+  await until('Alice connected', () => q('#callview').dataset.phase === 'connected', 10000);
+  await untilAsync('Bob connected', async () => bob.state.phase === 'connected', 10000);
+  assert.ok(/^\d{4} \d{4}$/.test(bob.state.code), bob.state.code);
+  assert.ok(q('.call-code').textContent.includes(bob.state.code), 'both see the same code');
+  await flowing('audio at Bob', bob.pc, 'audio');
+  await flowing('audio at Alice', aliceCall().pc, 'audio');
+  // Mute shows on Bob's side; the timer runs.
+  q('[data-call="mute"]').click();
+  await untilAsync('Bob sees mute', async () => bob.state.peerMic === false);
+  assert.ok(/^0:0\d/.test(q('.call-status').textContent), q('.call-status').textContent);
+  const local = aliceCall().local;
+  assert.ok(liveTracks(local) >= 1, 'the mic was on during the call');
+  q('[data-call="end"]').click();
+  assert.equal(liveTracks(local), 0, 'End stops the microphone at once');
+  await untilAsync('Bob sees the end', async () => bob.state.phase === 'ended' && bob.state.reason === 'ended');
+  assert.equal(liveTracks(bob.local), 0);
+  await until('history row', () => callRows().some((t) => /^Voice call, 0:0\d$/.test(t)), 8000);
+  await until('screen closes', () => q('#callview').hidden, 8000);
+  assert.ok(!q('#call-voice').disabled, 'calls can start again');
+});
+
+test('Bob video-calls: Alice answers with video, sees him, turns her camera off (it stops), Bob hangs up', async () => {
+  await openApp(ids.Bob);
+  await until('bob chat', () => inBob());
+  const bob = makeBob();
+  await bob.start(ids.Alice, 'Alice', true);
+  await until('incoming', () => !q('#callview').hidden && q('#callview').dataset.phase === 'incoming', 8000);
+  assert.ok(/Incoming video call/.test(q('#call-info').textContent));
+  q('[data-call="accept-video"]').click();
+  await until('Alice connected', () => q('#callview').dataset.phase === 'connected', 10000);
+  await flowing('video at Alice', aliceCall().pc, 'video');
+  await flowing('video at Bob', bob.pc, 'video');
+  await until('his video shows', () => q('#callview').dataset.video === 'true', 8000);
+  assert.equal(q('#callview').dataset.cam, 'true');
+  const cam = aliceCall().local.getVideoTracks()[0];
+  q('[data-call="camera"]').click();
+  await until('camera off', () => q('#callview').dataset.cam === 'false');
+  assert.equal(cam.readyState, 'ended', 'turning the camera off stops it (its light goes off)');
+  await untilAsync('Bob sees her camera off', async () => bob.state.peerCam === false);
+  // Back on: a new camera track goes to Bob.
+  q('[data-call="camera"]').click();
+  await until('camera on', () => q('#callview').dataset.cam === 'true');
+  await untilAsync('Bob sees her camera on', async () => bob.state.peerCam === true);
+  const local = aliceCall().local;
+  await bob.end();
+  await until('ended', () => q('#callview').dataset.phase === 'ended', 8000);
+  assert.equal(liveTracks(local), 0, 'mic and camera are off when the other side ends');
+  q('[data-call="close"]').click();
+  await until('closed', () => q('#callview').hidden);
+  await until('history row', () => callRows().some((t) => /^Video call, 0:\d\d$/.test(t)), 8000);
+});
+
+test('Decline tells Bob; a call nobody answers shows as missed with Call back', async () => {
+  await openApp(ids.Bob);
+  await until('bob chat', () => inBob());
+  const bob = makeBob();
+  await bob.start(ids.Alice, 'Alice', false);
+  await until('incoming', () => q('#callview').dataset.phase === 'incoming', 8000);
+  q('[data-call="decline"]').click();
+  await untilAsync('Bob hears declined', async () => bob.state.phase === 'ended' && bob.state.reason === 'declined', 8000);
+  assert.equal(liveTracks(bob.local), 0);
+  await until('closed', () => q('#callview').hidden);
+  await until('declined row', () => callRows().includes('Voice call, you declined'), 8000);
+  // Bob calls and gives up before Alice answers: a missed call, with Call back.
+  const bob2 = makeBob();
+  await bob2.start(ids.Alice, 'Alice', false);
+  await until('incoming again', () => q('#callview').dataset.phase === 'incoming', 8000);
+  await bob2.end();
+  assert.equal(bob2.state.reason, 'cancelled');
+  await until('ring stops', () => q('#callview').hidden, 8000);
+  await until('missed row', () => callRows().includes('Missed voice call'), 8000);
+  const row = [...doc().querySelectorAll('#msgs .callnote')].at(-1);
+  assert.ok(row.classList.contains('missed'));
+  assert.ok(row.querySelector('[data-callback="voice"]'), 'Call back');
 });
 
 run(async () => {});
