@@ -40,6 +40,11 @@ func (a *App) registerActions(act *sol.Actions) {
 	h("raychat.keys", a.actKeys)
 	h("raychat.export", a.actExport)
 	h("raychat.save_file", a.actSaveFile)
+	h("raychat.call", a.actCall)
+	h("raychat.calls", a.actCalls)
+	h("raychat.answer", a.actAnswer)
+	h("raychat.call_update", a.actUpdate)
+	h("raychat.end_call", a.actEndCall)
 }
 
 // directory is a snapshot of who exists right now, from Sol: my contacts and every listed
@@ -242,6 +247,9 @@ func preview(m Message) string {
 		return "Message deleted"
 	}
 	t := strings.Join(strings.Fields(m.Text), " ")
+	if m.Call != nil {
+		t = callLabel(m.Call, m.Me)
+	}
 	if m.File != nil {
 		label := fileLabel(&fileRef{Name: m.File.Name, Mime: m.File.Mime, Dur: m.File.DurationMS, Kind: map[bool]string{true: "voice"}[m.File.Kind == "voice"]})
 		if t == "" {
@@ -715,6 +723,9 @@ func transcript(h History) string {
 			fmt.Fprintf(&b, "\n## %s\n\n", d)
 		}
 		text := m.Text
+		if m.Call != nil {
+			text = "*(" + callLabel(m.Call, m.Me) + ")*"
+		}
 		if m.File != nil {
 			text = strings.TrimSuffix(preview(Message{File: m.File})+": "+text, ": ")
 		}

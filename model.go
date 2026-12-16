@@ -23,6 +23,7 @@ type op struct {
 	Upto  string   `json:"upto,omitempty"`  // read: the newest message of the other person read
 	At    string   `json:"at,omitempty"`    // read: that message's time (RFC 3339), to order by
 	File  *fileRef `json:"file,omitempty"`  // msg: an attachment or voice message (text may then be empty)
+	Call  *callOp  `json:"call,omitempty"`  // call, call_ans, call_end, call_upd (calls.go)
 }
 
 // message is a folded "msg". Edits and deletes are kept apart and applied when viewed, so the
@@ -56,6 +57,7 @@ type convo struct {
 	deleted    map[string]bool
 	reads      map[string]marker // reader person -> their receipt
 	unreadable int               // envelopes this device cannot open
+	calls      map[string]*callRec
 }
 
 func (a *App) convoLocked(peer string) *convo {
@@ -164,6 +166,11 @@ func (a *App) foldDM(addr, owner, peer string, e sol.Entry) *notice {
 		if idRe.MatchString(o.ID) {
 			c.deleted[owner+"/"+o.ID] = true
 		}
+	case "call", "call_ans", "call_end", "call_upd":
+		if !validCallOp(o.T, o.Call) {
+			return nil
+		}
+		return a.foldCall(c, owner, e.Device, e.Time, o.T, o.Call)
 	case "read":
 		at, err := time.Parse(time.RFC3339Nano, o.At)
 		if err != nil || !idRe.MatchString(o.Upto) {
@@ -192,6 +199,7 @@ type Message struct {
 	Edited   bool      `json:"edited,omitempty"`
 	Deleted  bool      `json:"deleted,omitempty"`
 	File     *File     `json:"file,omitempty"`
+	Call     *CallInfo `json:"call,omitempty"`
 }
 
 // before orders messages by time, then sender, then id: the same order on every device.
@@ -222,6 +230,7 @@ func (a *App) messagesLocked(c *convo) []Message {
 		}
 		out = append(out, v)
 	}
+	out = append(out, a.callMessagesLocked(c, func(id string) bool { return a.liveCall(id) != nil })...)
 	sort.Slice(out, func(i, j int) bool {
 		return before(out[i].Time, out[i].From, out[i].ID, out[j].Time, out[j].From, out[j].ID)
 	})

@@ -6,7 +6,7 @@
   "exec": "raychat",
   "ui": "/",
   "icon": "icon.svg",
-  "scopes": ["feeds", "blobs", "people", "inbox", "actions"],
+  "scopes": ["feeds", "blobs", "people", "dial", "inbox", "actions"],
   "runs_on": ["any"],
   "actions": [
     {"name": "raychat.conversations", "description": "Every contact you can message, with the last message, the unread count, and whether they are ready (a device Sol still lists has a Raychat key), whether they are online, and has_history when there is a conversation (also one whose last message is deleted or can't be read on this device).",
@@ -25,6 +25,16 @@
      "input": {"type": "object", "properties": {"with": {"type": "string"}}}, "effect": "read", "columns": ["device_name", "fingerprint", "current", "since"]},
     {"name": "raychat.export", "description": "A conversation as a Markdown transcript.",
      "input": {"type": "object", "required": ["with"], "properties": {"with": {"type": "string"}}}, "effect": "read"},
+    {"name": "raychat.calls", "description": "Calls ringing on this device or in progress here, with what the Raychat UI needs to connect them.",
+     "input": {"type": "object"}, "effect": "read", "columns": ["name", "dir", "state", "video"]},
+    {"name": "raychat.call", "description": "Start a one-to-one call (the Raychat UI's own WebRTC offer in sdp; video for a video call). Rings the person's devices.",
+     "input": {"type": "object", "required": ["to", "sdp"], "properties": {"to": {"type": "string"}, "sdp": {"type": "string"}, "video": {"type": "boolean"}}}, "effect": "write", "approval": "agents"},
+    {"name": "raychat.answer", "description": "Answer a call ringing on this device with the Raychat UI's WebRTC answer.",
+     "input": {"type": "object", "required": ["id", "sdp"], "properties": {"id": {"type": "string"}, "sdp": {"type": "string"}}}, "effect": "write", "approval": "agents"},
+    {"name": "raychat.call_update", "description": "Renegotiate a call in progress (an ICE restart after a network change).",
+     "input": {"type": "object", "required": ["id", "sdp"], "properties": {"id": {"type": "string"}, "sdp": {"type": "string"}}}, "effect": "write", "approval": "agents"},
+    {"name": "raychat.end_call", "description": "End, cancel or decline a call. reason: ended, declined, cancelled, missed, busy, failed.",
+     "input": {"type": "object", "required": ["id"], "properties": {"id": {"type": "string"}, "reason": {"type": "string"}, "dur_ms": {"type": "integer"}}}, "effect": "write"},
     {"name": "raychat.save_file", "description": "Save the file of a message (id) in a conversation (with) to path on this device: a new file, or a directory to put it in under its own name. The saved copy stays if the message is deleted.",
      "input": {"type": "object", "required": ["with", "id", "path"], "properties": {"with": {"type": "string"}, "id": {"type": "string"}, "path": {"type": "string"}}}, "effect": "write", "approval": "agents"}
   ]

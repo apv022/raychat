@@ -72,6 +72,9 @@ type Config struct {
 	// Read, when set, is called when a conversation was read, here or on another of my devices,
 	// so its notification can go away.
 	Read func(peer string)
+	// NoStreams says this instance cannot accept Sol streams (external mode: Sol cannot dial an
+	// app it did not start). A call then needs the other device to accept the stream.
+	NoStreams bool
 	// Avatar optionally overrides same-origin avatar URLs for dev and test fixtures.
 	// Production resolves hashes from the Sol directory over the existing people scope.
 	Avatar func(person string) string
@@ -79,11 +82,16 @@ type Config struct {
 
 // Alert is a new message for Config.Notify.
 type Alert struct {
-	Peer string    `json:"peer"`
-	Name string    `json:"name"`
-	ID   string    `json:"id"`
-	Text string    `json:"text"`
-	Time time.Time `json:"time"`
+	// Kind is "" for a message, "call" for a call starting to ring here, "call_gone" when it
+	// stops ringing (answered, declined or missed: Missed says which).
+	Kind   string    `json:"kind,omitempty"`
+	Peer   string    `json:"peer"`
+	Name   string    `json:"name"`
+	ID     string    `json:"id"`
+	Text   string    `json:"text"`
+	Time   time.Time `json:"time"`
+	Video  bool      `json:"video,omitempty"`
+	Missed bool      `json:"missed,omitempty"`
 }
 
 // devKey is one device's published public key.
@@ -116,6 +124,9 @@ type App struct {
 	alerted  time.Time                    // Notify mode: newest message time already alerted (persisted)
 
 	uploads uploads // files put by the UI, waiting for raychat.send
+
+	callMu sync.Mutex
+	calls  map[string]*liveCall // calls this device takes part in, by id
 
 	resubscribeWait time.Duration // pause between attempts to follow events again
 
@@ -445,6 +456,7 @@ type notice struct {
 	peer  string
 	alert *Alert
 	read  bool
+	call  *Alert // a call ringing or missed, for the Sol inbox (no Notify)
 }
 
 // pull reads and folds the new entries of one feed.
@@ -496,7 +508,12 @@ func (a *App) tell(ctx context.Context, notices []notice) {
 			}
 		case n.alert != nil:
 			a.cfg.Notify(*n.alert)
-			alerted = true
+			alerted = alerted || n.alert.Kind == ""
+		case n.call != nil:
+			title := n.call.Text + " from " + n.call.Name
+			if _, err := a.api.PostInbox(ctx, sol.InboxPost{Kind: "notice", Title: title, Body: "Open Raychat to answer.", To: "self"}); err != nil {
+				a.logf("raychat: inbox: %v", err)
+			}
 		default:
 			a.notify(ctx, n.peer)
 		}
