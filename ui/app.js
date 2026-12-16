@@ -766,3 +766,13 @@ function openFromHash() {
 addEventListener('hashchange', openFromHash);
 await refreshList();
 openFromHash();
+
+// ---------- staying at the newest message ----------
+//
+// Pictures and players take their height only once they load. Someone reading the newest
+// messages stays there as the list grows; someone scrolled back up is left where they are.
+let stickToBottom = true;
+$scroll.addEventListener('scroll', () => { stickToBottom = $scroll.scrollHeight - $scroll.scrollTop - $scroll.clientHeight < 60; }, { passive: true });
+if (typeof ResizeObserver === 'function') {
+  new ResizeObserver(() => { if (stickToBottom) $scroll.scrollTop = $scroll.scrollHeight; }).observe($msgs);
+}
