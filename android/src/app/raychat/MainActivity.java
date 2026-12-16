@@ -9,7 +9,11 @@ import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.media.AudioDeviceCallback;
+import android.media.AudioDeviceInfo;
+import android.media.AudioManager;
 import android.os.Build;
+import android.os.PowerManager;
 import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Bundle;
@@ -18,6 +22,7 @@ import android.provider.DocumentsContract;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowManager;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
@@ -55,10 +60,11 @@ import java.util.Set;
 public class MainActivity extends Activity implements Backend.Listener {
     private static final int CONNECT = 1, NOTIFY = 2, MEDIA = 3, PICK = 4, SAVE = 5;
     /**
-     * What Raychat asks Sol for. blobs: encrypted attachments and voice messages. A phone connected
+     * What Raychat asks Sol for. blobs: encrypted attachments and voice messages; dial: the call's
+     * media stream to the other person's computer. A phone connected
      * before a scope was added is asked once to connect again (prefs "scopes" holds what was asked).
      */
-    static final String[] SCOPES = {"feeds", "blobs", "people", "inbox"};
+    static final String[] SCOPES = {"feeds", "blobs", "people", "dial", "inbox"};
     /** Sol's package: only Sol may answer CONNECT. */
     static final String SOL_PACKAGE = "app.sol";
 
@@ -76,11 +82,20 @@ public class MainActivity extends Activity implements Backend.Listener {
     private PermissionRequest media;
     private String[] saving;
     private boolean askedScopes;
+    /** A call the ring notification asked to show or answer ({id, act}), once the page is there. */
+    private String[] pendingCall;
+    /** Call audio: on while a call runs; speaker or the earpiece (a headset when one is plugged in). */
+    private boolean callAudioOn, callSpeaker;
+    private PowerManager.WakeLock proximity;
+    private final AudioDeviceCallback devices = new AudioDeviceCallback() {
+        @Override public void onAudioDevicesAdded(AudioDeviceInfo[] added) { if (callAudioOn) routeAudio(); }
+        @Override public void onAudioDevicesRemoved(AudioDeviceInfo[] removed) { if (callAudioOn) routeAudio(); }
+    };
 
     @Override
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
-        openPeer = getIntent().getStringExtra("peer");
+        if (!takeCall(getIntent())) openPeer = getIntent().getStringExtra("peer");
         takeShare(getIntent());
         Files.clearOpen(this);
         Backend.addListener(this);
@@ -90,6 +105,10 @@ public class MainActivity extends Activity implements Backend.Listener {
     @Override
     protected void onNewIntent(Intent i) {
         super.onNewIntent(i);
+        if (takeCall(i)) {
+            if (pageLoaded) deliverCall();
+            return;
+        }
         if (takeShare(i)) {
             if (pageLoaded) deliverShare();
             return;
@@ -140,14 +159,14 @@ public class MainActivity extends Activity implements Backend.Listener {
         askScopes();
     }
 
-    /** A phone connected before blobs existed: offer once per run to connect again; "Not now" keeps chatting. */
+    /** A phone connected before blobs or calls existed: offer once per run to connect again; "Not now" keeps chatting. */
     private void askScopes() {
         Set<String> had = new HashSet<>(Arrays.asList(prefs().getString("scopes", "feeds,people,inbox").split(",")));
         if (askedScopes || had.containsAll(Arrays.asList(SCOPES))) return;
         askedScopes = true;
         new AlertDialog.Builder(this)
                 .setTitle("Connect Raychat again")
-                .setMessage("Raychat can now send files and voice messages. Sol needs to allow it to store encrypted files. Your chats stay as they are.")
+                .setMessage("Raychat can now send files and voice messages and make calls to your computer. Sol needs to allow it to store encrypted files and connect calls. Your chats stay as they are.")
                 .setPositiveButton("Connect again", new DialogInterface.OnClickListener() {
                     public void onClick(DialogInterface d, int w) { connect(); }
                 })
@@ -273,6 +292,7 @@ public class MainActivity extends Activity implements Backend.Listener {
                 if (origin == null || !url.startsWith(origin + "/")) return;
                 pageLoaded = true;
                 deliverShare();
+                deliverCall();
             }
 
             @Override
@@ -335,6 +355,117 @@ public class MainActivity extends Activity implements Backend.Listener {
         // All or nothing: a call that asked for the camera and the mic gets neither unless both
         // are allowed, so the page never thinks it is sending video it is not.
         if (ok.size() == r.getResources().length) r.grant(r.getResources()); else r.deny();
+    }
+
+    // ---- calls: the lock screen, answering from the notification, audio routing ----
+
+    /** Keeps a call intent from the ring notification; true when the intent was one. */
+    private boolean takeCall(Intent i) {
+        String id = i == null ? null : i.getStringExtra("call");
+        String act = i == null ? null : i.getStringExtra("call_act");
+        if (id == null || act == null || !(act.equals("show") || act.equals("voice") || act.equals("video"))) return false;
+        pendingCall = new String[]{id, act};
+        if (!act.equals("show")) Notifier.stopRing(this, id);
+        overLock(true, true);
+        setIntent(new Intent(this, MainActivity.class)); // a rotation must not answer twice
+        return true;
+    }
+
+    /** Hands the call to the page: it shows the ringing call, or answers it as the button said. */
+    private void deliverCall() {
+        if (pendingCall == null || web == null || !pageLoaded) return;
+        String[] c = pendingCall;
+        pendingCall = null;
+        web.evaluateJavascript("globalThis.raychatCallAction && globalThis.raychatCallAction(" + JSONObject.quote(c[0]) + ", " + JSONObject.quote(c[1]) + ")", null);
+    }
+
+    /**
+     * Over the lock screen only while the call screen is up (and the screen turned on for a ring):
+     * once the call screen closes, the lock screen covers Raychat again, so a locked phone never
+     * opens onto the chats.
+     */
+    private void overLock(boolean on, boolean wake) {
+        if (Build.VERSION.SDK_INT >= 27) {
+            setShowWhenLocked(on);
+            setTurnScreenOn(on && wake);
+        } else if (on) {
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED | (wake ? WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON : 0));
+        } else {
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON);
+        }
+    }
+
+    private void callAudio(boolean on, boolean speaker) {
+        AudioManager am = getSystemService(AudioManager.class);
+        if (on && !callAudioOn) {
+            am.registerAudioDeviceCallback(devices, null);
+            RaychatService.inCall(this, true);
+        }
+        if (!on && callAudioOn) am.unregisterAudioDeviceCallback(devices);
+        callAudioOn = on;
+        callSpeaker = speaker;
+        if (on) {
+            am.setMode(AudioManager.MODE_IN_COMMUNICATION);
+            setVolumeControlStream(AudioManager.STREAM_VOICE_CALL);
+            routeAudio();
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 31) am.clearCommunicationDevice();
+        else { am.setSpeakerphoneOn(false); if (am.isBluetoothScoOn()) { am.setBluetoothScoOn(false); am.stopBluetoothSco(); } }
+        am.setMode(AudioManager.MODE_NORMAL);
+        setVolumeControlStream(AudioManager.USE_DEFAULT_STREAM_TYPE);
+        nearEar(false);
+        RaychatService.inCall(this, false);
+    }
+
+    /** Speaker when asked; otherwise a headset when one is connected, else the earpiece. */
+    private void routeAudio() {
+        AudioManager am = getSystemService(AudioManager.class);
+        boolean headset = false;
+        if (Build.VERSION.SDK_INT >= 31) {
+            AudioDeviceInfo pick = null, ear = null, spk = null;
+            for (AudioDeviceInfo d : am.getAvailableCommunicationDevices()) {
+                switch (d.getType()) {
+                    case AudioDeviceInfo.TYPE_BUILTIN_SPEAKER: spk = d; break;
+                    case AudioDeviceInfo.TYPE_BUILTIN_EARPIECE: ear = d; break;
+                    case AudioDeviceInfo.TYPE_WIRED_HEADSET: case AudioDeviceInfo.TYPE_WIRED_HEADPHONES:
+                    case AudioDeviceInfo.TYPE_USB_HEADSET: case AudioDeviceInfo.TYPE_BLUETOOTH_SCO: case AudioDeviceInfo.TYPE_BLE_HEADSET:
+                        if (pick == null) pick = d;
+                        break;
+                    default: break;
+                }
+            }
+            headset = pick != null;
+            AudioDeviceInfo to = callSpeaker ? spk : (pick != null ? pick : ear);
+            if (to != null) am.setCommunicationDevice(to);
+        } else {
+            for (AudioDeviceInfo d : am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
+                int t = d.getType();
+                if (t == AudioDeviceInfo.TYPE_WIRED_HEADSET || t == AudioDeviceInfo.TYPE_WIRED_HEADPHONES || t == AudioDeviceInfo.TYPE_USB_HEADSET || t == AudioDeviceInfo.TYPE_BLUETOOTH_SCO) headset = true;
+            }
+            am.setSpeakerphoneOn(callSpeaker);
+            boolean sco = !callSpeaker && am.isBluetoothScoAvailableOffCall() && hasOutput(am, AudioDeviceInfo.TYPE_BLUETOOTH_SCO);
+            if (sco && !am.isBluetoothScoOn()) { am.startBluetoothSco(); am.setBluetoothScoOn(true); }
+            if (!sco && am.isBluetoothScoOn()) { am.setBluetoothScoOn(false); am.stopBluetoothSco(); }
+        }
+        nearEar(!callSpeaker && !headset);
+    }
+
+    private static boolean hasOutput(AudioManager am, int type) {
+        for (AudioDeviceInfo d : am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) if (d.getType() == type) return true;
+        return false;
+    }
+
+    /** The screen goes dark against the cheek during an earpiece call, as in a phone call. */
+    private void nearEar(boolean on) {
+        PowerManager pm = getSystemService(PowerManager.class);
+        if (on && proximity == null && pm.isWakeLockLevelSupported(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK)) {
+            proximity = pm.newWakeLock(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK, "raychat:call");
+            proximity.acquire(4 * 60 * 60 * 1000L);
+        } else if (!on && proximity != null) {
+            if (proximity.isHeld()) proximity.release();
+            proximity = null;
+        }
     }
 
     // ---- files: picking, sharing in, saving, opening with another app ----
@@ -479,8 +610,20 @@ public class MainActivity extends Activity implements Backend.Listener {
         return url != null && url.startsWith("/file/") && !url.contains("..") ? url : null;
     }
 
-    /** What the page may ask of Android: share an export, save or open a received file. */
+    /** What the page may ask of Android: share an export, save or open a received file, call audio. */
     final class AndroidBridge {
+        /** A call's audio starts (speaker or not) or stops; see callAudio. */
+        @JavascriptInterface
+        public void callAudio(final boolean on, final boolean speaker) {
+            runOnUiThread(new Runnable() { public void run() { MainActivity.this.callAudio(on, speaker); } });
+        }
+
+        /** The call screen opened or closed; see overLock. */
+        @JavascriptInterface
+        public void callScreen(final boolean shown) {
+            runOnUiThread(new Runnable() { public void run() { overLock(shown, false); } });
+        }
+
         @JavascriptInterface
         public void share(final String filename, final String text) {
             runOnUiThread(new Runnable() {
@@ -524,6 +667,7 @@ public class MainActivity extends Activity implements Backend.Listener {
     protected void onDestroy() {
         // The backend stays: RaychatService keeps it running for notifications.
         Backend.removeListener(this);
+        if (callAudioOn) callAudio(false, false); // the page and its call are going away
         dropWebView();
         super.onDestroy();
     }

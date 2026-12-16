@@ -165,6 +165,8 @@ $('back').addEventListener('click', () => { $app.dataset.view = 'list'; });
 // Android's Back button asks the page first (the APK calls this): leave a conversation for the
 // list on a phone, else let Android close the app.
 globalThis.raychatBack = () => {
+  // Back never leaves a call by accident: a live or ringing call ends only with its buttons.
+  if (!$('callview').hidden) { if (calls.state.phase === 'ended') calls.reset(); return true; }
   if ($app.dataset.view === 'chat' && getComputedStyle($('back')).display !== 'none') { $app.dataset.view = 'list'; return true; }
   if (state.pane === 'new') { setPane('chats', false); return true; }
   return false;
@@ -798,13 +800,19 @@ function ctlButton(act, icon, label, extra = '') {
   return html`<button type="button" class="call-btn ${extra}" data-call="${act}" aria-label="${label}" title="${label}"><sol-icon name="${icon}"></sol-icon><span>${label}</span></button>`;
 }
 
-let shownStream = { remote: null, local: null };
+let shownStream = { remote: null, local: null }, callShown = false;
 function renderCall() {
   const s = calls.state;
   const ring = !inCall() && s.phase !== 'ended' ? incoming[incoming.length - 1] : null;
   const show = inCall() || s.phase === 'ended' || !!ring;
   $callview.hidden = !show;
   document.body.classList.toggle('in-call', show);
+  if (show !== callShown) {
+    callShown = show;
+    // Android shows the call over the lock screen only while this screen is up, so a locked
+    // phone never opens onto the chats.
+    try { android?.callScreen?.(show); } catch { /* not on Android */ }
+  }
   clearInterval(tickTimer); tickTimer = 0;
   if (!show) {
     if (shownStream.remote || shownStream.local) { $remoteV.srcObject = $remoteA.srcObject = $localV.srcObject = null; shownStream = { remote: null, local: null }; }
@@ -891,11 +899,15 @@ $callCtl.addEventListener('click', (e) => {
 // Escape hangs up only an ended call's screen; a live call ends with the End button.
 $callview.addEventListener('keydown', (e) => { if (e.key === 'Escape' && calls.state.phase === 'ended') { calls.reset(); } });
 addEventListener('beforeunload', () => { if (inCall()) calls.end(); });
-// Android's lock-screen ring or notification button answers or declines through the page.
+// Android's ring notification shows ('show'), answers ('voice', 'video') or declines through the page.
 globalThis.raychatCallAction = async (id, act) => {
   await checkCalls();
   const ring = incoming.find((c) => c.id === id);
-  if (!ring) return false;
+  if (!ring || act === 'show') {
+    // Nothing rings any more (it ended meanwhile): the lock screen may cover Raychat again.
+    if ($callview.hidden) { try { android?.callScreen?.(false); } catch { /* not on Android */ } }
+    return !!ring;
+  }
   incoming = incoming.filter((c) => c !== ring);
   if (act === 'decline') calls.decline(ring);
   else calls.accept(ring, act === 'video');

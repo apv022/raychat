@@ -92,6 +92,9 @@ type Alert struct {
 	Time   time.Time `json:"time"`
 	Video  bool      `json:"video,omitempty"`
 	Missed bool      `json:"missed,omitempty"`
+	// CanAnswer, for "call": this device can carry the call (false for a call between two
+	// phones, which Sol cannot connect yet; the phone then says to answer on a computer).
+	CanAnswer bool `json:"can_answer,omitempty"`
 }
 
 // devKey is one device's published public key.
@@ -120,6 +123,7 @@ type App struct {
 	names    map[string]string            // person -> display name
 	shared   map[string]bool              // peers whose dm feed this run already shared with them
 	notified map[string]bool              // peers with an unread notice already posted
+	ctx      context.Context              // Start's, for work that is not a reply (a ring timing out)
 	live     bool                         // past the first sync: new messages notify
 	alerted  time.Time                    // Notify mode: newest message time already alerted (persisted)
 
@@ -193,6 +197,7 @@ func (a *App) Start(ctx context.Context) error {
 		return err
 	}
 	ctx, a.cancel = context.WithCancel(ctx)
+	a.ctx = ctx
 	// Subscribe before the first read so nothing slips between them.
 	ev, err := a.api.Events(ctx, sol.EventOptions{People: true})
 	if err != nil {

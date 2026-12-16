@@ -95,6 +95,22 @@ final class Files {
         return o;
     }
 
+    /** Runs one of Raychat's own actions on the backend, as the page does (POST /_sol/v1/actions/call). */
+    static void action(String origin, String secret, String action, JSONObject args) throws IOException, JSONException {
+        byte[] body = new JSONObject().put("action", action).put("args", args).toString().getBytes(StandardCharsets.UTF_8);
+        HttpURLConnection c = conn(origin, secret, "/_sol/v1/actions/call");
+        c.setRequestMethod("POST");
+        c.setRequestProperty("Origin", origin);
+        c.setRequestProperty("Content-Type", "application/json");
+        c.setReadTimeout(15_000);
+        c.setDoOutput(true);
+        c.setFixedLengthStreamingMode(body.length);
+        try (OutputStream out = c.getOutputStream()) { out.write(body); }
+        int code = c.getResponseCode();
+        c.disconnect();
+        if (code != 200) throw new IOException(action + " failed (" + code + ")");
+    }
+
     /** GET a /file/ path of the backend into out. Throws with the backend's own words on failure. */
     static void download(String origin, String secret, String path, OutputStream out) throws IOException {
         if (!path.startsWith("/file/")) throw new IOException("not a Raychat file");

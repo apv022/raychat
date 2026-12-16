@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Raychat for Android: an external Sol app (app id "raychat"; scopes feeds, blobs, people, inbox).
+<!-- Raychat for Android: an external Sol app (app id "raychat"; scopes feeds, blobs, people, dial, inbox).
      The Raychat binary ships as lib/<abi>/libraychat.so (extractNativeLibs: Android runs programs
      only from the app's native library directory), talks to Sol's loopback app API, and serves the
      UI to this app's own WebView on another loopback port behind a per-run secret. Cleartext HTTP
@@ -16,6 +16,13 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- Calls: ring over the lock screen like a phone call; keep the mic and camera going while
+         the person switches apps mid-call (Android 14 asks for the type-specific permission);
+         turn the screen off against the cheek during an earpiece call. -->
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <!-- Android 11+ package visibility: without this, Sol is invisible to us and CONNECT fails as
@@ -56,10 +63,12 @@
         <!-- "Open with…": one received file at a time, readable only through a per-intent grant. -->
         <provider android:name=".OpenProvider" android:authorities="app.raychat.open"
             android:exported="false" android:grantUriPermissions="true" />
-        <service android:name=".RaychatService" android:exported="false" android:foregroundServiceType="specialUse">
+        <service android:name=".RaychatService" android:exported="false" android:foregroundServiceType="specialUse|microphone|camera">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Keeps a local end-to-end encrypted messaging client connected to the Sol node on this phone so new messages notify; no push service is used." />
         </service>
+        <!-- The ring notification's Decline button (an explicit, immutable PendingIntent). -->
+        <receiver android:name=".CallReceiver" android:exported="false" />
         <receiver android:name=".BootReceiver" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />

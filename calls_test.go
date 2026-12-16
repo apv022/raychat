@@ -250,7 +250,7 @@ func TestCallDeclineMissAndBusy(t *testing.T) {
 		t.Fatal("a declined call still rings")
 	}
 	rec.mu.Lock()
-	gone := len(rec.got) == 2 && rec.got[1].Kind == "call_gone" && rec.got[1].Missed
+	gone := len(rec.got) == 2 && rec.got[1].Kind == "call_gone" && !rec.got[1].Missed && rec.got[0].CanAnswer
 	rec.mu.Unlock()
 	if !gone {
 		t.Fatalf("alerts: %+v", rec.got)
@@ -274,6 +274,12 @@ func TestCallDeclineMissAndBusy(t *testing.T) {
 	if preview(m[len(m)-1]) != "Missed voice call" {
 		t.Fatalf("bob sees %q", preview(m[len(m)-1]))
 	}
+	eventually(t, "missed alert", func() bool {
+		rec.mu.Lock()
+		defer rec.mu.Unlock()
+		l := rec.got[len(rec.got)-1]
+		return l.Kind == "call_gone" && l.ID == id2 && l.Missed && l.Text == "Missed voice call"
+	})
 	if _, code := bob.call("raychat.answer", map[string]any{"id": id2, "sdp": newBrowser(t).sdp(fpB)}); code != "conflict" {
 		t.Fatalf("answering a missed call: %q", code)
 	}
@@ -282,13 +288,21 @@ func TestCallDeclineMissAndBusy(t *testing.T) {
 func TestCallBetweenTwoPhonesIsRefused(t *testing.T) {
 	_, a, b := pair(t)
 	alice := startCfg(t, a.Devices[0], a, Config{Logf: t.Logf, NoStreams: true})
-	bob := startCfg(t, b.Devices[0], b, Config{Logf: t.Logf, NoStreams: true})
+	rec := &alerts{}
+	cfg := rec.cfg("", t)
+	cfg.NoStreams = true
+	bob := startCfg(t, b.Devices[0], b, cfg)
 	id := alice.must("raychat.call", map[string]any{"to": "Bob", "sdp": newBrowser(t).sdp(fpA)})["id"].(string)
 	var in CallState
 	eventually(t, "ring", func() bool { var ok bool; in, ok = callIn(bob, id); return ok })
 	if in.CanAnswer {
 		t.Fatal("two phones cannot carry a call yet; the UI must say so instead of offering Answer")
 	}
+	eventually(t, "ring alert", func() bool {
+		rec.mu.Lock()
+		defer rec.mu.Unlock()
+		return len(rec.got) == 1 && rec.got[0].Kind == "call" && !rec.got[0].CanAnswer
+	})
 	if _, code := bob.call("raychat.answer", map[string]any{"id": id, "sdp": newBrowser(t).sdp(fpB)}); code != "unsupported" {
 		t.Fatalf("answer: %q", code)
 	}

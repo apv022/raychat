@@ -170,14 +170,19 @@ func (a *App) foldCall(c *convo, owner, dev string, at time.Time, t string, o *c
 	ringing := a.ringingLocked(c, r, time.Now())
 	switch {
 	case ringing && !wasRinging:
+		// Nothing is written when a call rings out unanswered while the caller's page is
+		// closed, so time it here too: the ring notification must turn into a missed call.
+		peer, id := c.peer, r.id
+		time.AfterFunc(ringFor-time.Since(r.time)+50*time.Millisecond, func() { a.ringTimedOut(peer, id) })
 		al := &Alert{Kind: "call", Peer: c.peer, Name: a.nameLocked(c.peer), ID: r.id, Video: r.video, Time: r.time,
-			Text: callWord(r.video, "Incoming ")}
+			Text: callWord(r.video, "Incoming "), CanAnswer: r.dialable || a.dialable()}
 		if a.cfg.Notify == nil {
 			return &notice{peer: c.peer, call: al}
 		}
 		return &notice{peer: c.peer, alert: al}
 	case wasRinging && !ringing:
-		missed := r.answer() == nil
+		// Missed unless someone answered or this person declined (on any of their devices).
+		missed := r.answer() == nil && (r.end == nil || r.end.by != a.me)
 		al := &Alert{Kind: "call_gone", Peer: c.peer, Name: a.nameLocked(c.peer), ID: r.id, Video: r.video, Time: r.time, Missed: missed}
 		if missed {
 			al.Text = "Missed " + strings.ToLower(callWord(r.video, ""))
@@ -191,6 +196,33 @@ func (a *App) foldCall(c *convo, owner, dev string, at time.Time, t string, o *c
 		return &notice{peer: c.peer, alert: al}
 	}
 	return nil
+}
+
+// ringTimedOut tells that a call stopped ringing because nobody answered in time, when nothing
+// was written to say so (the caller's device writes "missed" only while its page is open).
+func (a *App) ringTimedOut(peer, id string) {
+	a.mu.Lock()
+	c := a.convos[peer]
+	var r *callRec
+	if c != nil {
+		r = c.calls[id]
+	}
+	if r == nil || r.from != peer || r.ans != nil || r.end != nil || time.Since(r.time) < ringFor {
+		a.mu.Unlock()
+		return // answered, ended (and told then) or not this device's ring
+	}
+	al := &Alert{Kind: "call_gone", Peer: peer, Name: a.nameLocked(peer), ID: id, Video: r.video, Time: r.time,
+		Missed: true, Text: "Missed " + strings.ToLower(callWord(r.video, ""))}
+	n := notice{peer: peer, alert: al}
+	if a.cfg.Notify == nil {
+		n = notice{peer: peer, call: al}
+	}
+	ctx := a.ctx
+	a.mu.Unlock()
+	if ctx == nil || ctx.Err() != nil {
+		return
+	}
+	a.tell(ctx, []notice{n})
 }
 
 func callWord(video bool, prefix string) string {

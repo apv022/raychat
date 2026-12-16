@@ -435,6 +435,8 @@ test('Decline tells Bob; a call nobody answers shows as missed with Call back', 
   const bob = makeBob();
   await bob.start(ids.Alice, 'Alice', false);
   await until('incoming', () => q('#callview').dataset.phase === 'incoming', 8000);
+  assert.equal(frame.contentWindow.raychatBack(), true, 'Back is kept while a call rings');
+  assert.equal(q('#callview').dataset.phase, 'incoming');
   q('[data-call="decline"]').click();
   await untilAsync('Bob hears declined', async () => bob.state.phase === 'ended' && bob.state.reason === 'declined', 8000);
   assert.equal(liveTracks(bob.local), 0);
@@ -451,6 +453,35 @@ test('Decline tells Bob; a call nobody answers shows as missed with Call back', 
   const row = [...doc().querySelectorAll('#msgs .callnote')].at(-1);
   assert.ok(row.classList.contains('missed'));
   assert.ok(row.querySelector('[data-callback="voice"]'), 'Call back');
+});
+
+test("Android's Answer button answers through the page; its Decline declines", async () => {
+  await openApp(ids.Bob);
+  await until('bob chat', () => inBob());
+  const W = frame.contentWindow;
+  const bob = makeBob();
+  await bob.start(ids.Alice, 'Alice', false);
+  await until('incoming', () => q('#callview').dataset.phase === 'incoming', 8000);
+  assert.equal(await W.raychatCallAction('no-such-call', 'voice'), false);
+  assert.equal(await W.raychatCallAction(bob.state.id, 'show'), true, 'show leaves it ringing');
+  assert.equal(q('#callview').dataset.phase, 'incoming');
+  assert.equal(await W.raychatCallAction(bob.state.id, 'voice'), true);
+  await until('connected', () => q('#callview').dataset.phase === 'connected', 15000);
+  await untilAsync('Bob connected', async () => bob.state.phase === 'connected', 15000);
+  assert.equal(W.raychatBack(), true, 'Back does not leave a live call');
+  assert.equal(q('#callview').dataset.phase, 'connected');
+  const local = aliceCall().local;
+  q('[data-call="end"]').click();
+  await until('ended', () => q('#callview').dataset.phase === 'ended', 8000);
+  assert.equal(liveTracks(local), 0, 'the mic is off when the call ends');
+  assert.equal(W.raychatBack(), true, 'Back closes the ended call screen');
+  await until('closed', () => q('#callview').hidden);
+  const bob2 = makeBob();
+  await bob2.start(ids.Alice, 'Alice', true);
+  await until('incoming again', () => q('#callview').dataset.phase === 'incoming', 8000);
+  assert.equal(await W.raychatCallAction(bob2.state.id, 'decline'), true);
+  await untilAsync('Bob hears declined', async () => bob2.state.phase === 'ended' && bob2.state.reason === 'declined', 8000);
+  await until('closed again', () => q('#callview').hidden, 8000);
 });
 
 run(async () => {});
