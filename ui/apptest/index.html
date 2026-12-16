@@ -324,5 +324,25 @@ test('mic denied: the bar says how to allow it; Bob offline: his file says it ar
   }
 });
 
+test('a file and text shared from another app wait in the composer until Send', async () => {
+  await openApp(ids.Bob);
+  await until('bob chat', () => inBob());
+  // What the Android app does: PUT the shared stream to /upload, then hand the page its id.
+  const data = bytes(4321);
+  const up = await frame.contentWindow.fetch('/upload?name=shared%20photo.bin&type=application%2Foctet-stream', { method: 'PUT', body: data }).then((r) => r.json());
+  assert.ok(up.upload, 'uploaded');
+  const before = (await bobHistory()).length;
+  frame.contentWindow.raychatShared([{ upload: up.upload, name: 'shared photo.bin', type: 'application/octet-stream', size: up.size }, { text: 'synthetic shared link text' }]);
+  await until('shared chip', () => q('#tray .chip strong')?.textContent === 'shared photo.bin');
+  assert.equal(q('#text').value, 'synthetic shared link text');
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal((await bobHistory()).length, before, 'nothing is sent until Send');
+  q('#compose').requestSubmit();
+  const m = await untilAsync('at Bob', async () => { const x = (await bobHistory()).at(-1); return x?.file?.name === 'shared photo.bin' && x; });
+  assert.equal(m.text, 'synthetic shared link text');
+  const got = await fetch('/__ctl/get?who=Bob&path=' + encodeURIComponent(m.file.url)).then((r) => r.arrayBuffer());
+  assert.equal(await sha(got), await sha(data));
+});
+
 run(async () => {});
 </script>

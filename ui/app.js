@@ -28,6 +28,7 @@ const state = {
   trayFor: null, // the conversation the tray belongs to
   voiceFor: null, // the conversation a voice message is being recorded in or reviewed for
   shared: null, // files another app shared into Raychat, waiting for a chat to be picked
+  sharedText: null, // text another app shared, put in the composer when a chat opens
 };
 
 const fail = (e) => toast(e?.message || String(e), { kind: 'error' });
@@ -691,13 +692,24 @@ addEventListener('pagehide', () => rec.leave('hidden'));
 // The APK uploads what another app shared (PUT /upload, as the page would) and hands the page
 // what it got: [{upload, name, type, size}]. The person picks the chat, then sends as usual.
 globalThis.raychatShared = (items) => {
+  // Text shared from another app (a link, a note) goes into the composer, never sent by itself.
+  const text = (items || []).filter((x) => x && typeof x.text === 'string').map((x) => x.text).join('\n').trim();
+  if (text) state.sharedText = text;
   state.shared = (items || []).filter((x) => x && typeof x.upload === 'string');
-  if (!state.shared.length) { state.shared = null; return; }
-  if (state.cur && state.hist?.ready) takeShared(); else { $app.dataset.view = 'list'; renderConvs(); toast(`Pick a chat to send ${state.shared.length === 1 ? state.shared[0].name : state.shared.length + ' files'} to`); }
+  if (!state.shared.length && !state.sharedText) { state.shared = null; return; }
+  if (!state.shared.length) state.shared = [];
+  const what = state.shared.length === 1 ? state.shared[0].name : state.shared.length ? state.shared.length + ' files' : 'this';
+  if (state.cur && state.hist?.ready) takeShared(); else { $app.dataset.view = 'list'; renderConvs(); toast(`Pick a chat to send ${what} to`); }
 };
 function takeShared() {
   const items = state.shared;
   state.shared = null;
+  if (state.sharedText) {
+    const t = $('text');
+    t.value = t.value ? t.value + '\n' + state.sharedText : state.sharedText;
+    state.sharedText = null;
+    t.dispatchEvent(new Event('input'));
+  }
   if (state.trayFor !== state.cur) clearTray();
   state.trayFor = state.cur;
   for (const x of items) state.tray.push({ key: x.upload, blob: null, upload: x.upload, name: String(x.name || 'file'), type: String(x.type || ''), size: Number(x.size) || 0, url: '' });

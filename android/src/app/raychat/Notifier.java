@@ -17,6 +17,10 @@ import java.util.Map;
  * its newest messages and their text, on the high-importance "Messages" channel; the quiet
  * "Running" one the foreground service must show; and one when Sol stops accepting Raychat.
  * A conversation's notification goes away when it is read, here or on another device.
+ *
+ * Lock screen: message notifications are VISIBILITY_PRIVATE with a public version that says only
+ * "New message", so a locked phone shows neither who wrote nor what. (Android shows the private
+ * text once unlocked; a person can still choose "show all content" in Android's settings.)
  */
 final class Notifier {
     static final String MESSAGES = "messages", RUNNING = "running", ACCOUNT = "account";
@@ -27,7 +31,8 @@ final class Notifier {
     static void channels(Context c) {
         NotificationManager nm = c.getSystemService(NotificationManager.class);
         NotificationChannel m = new NotificationChannel(MESSAGES, "Messages", NotificationManager.IMPORTANCE_HIGH);
-        m.setDescription("New messages, with their text.");
+        m.setDescription("New messages. The lock screen shows only that a message came, not who sent it or what it says.");
+        m.setLockscreenVisibility(Notification.VISIBILITY_PRIVATE);
         NotificationChannel r = new NotificationChannel(RUNNING, "Running in the background", NotificationManager.IMPORTANCE_MIN);
         r.setDescription("Keeps Raychat connected so new messages can notify you. You can hide this one.");
         r.setShowBadge(false);
@@ -76,7 +81,16 @@ final class Notifier {
                 .setAutoCancel(true)
                 .setNumber(l.size())
                 .setWhen(System.currentTimeMillis())
-                .setShowWhen(true);
+                .setShowWhen(true)
+                .setVisibility(Notification.VISIBILITY_PRIVATE)
+                .setPublicVersion(new Notification.Builder(c, MESSAGES)
+                        .setSmallIcon(R.drawable.ic_notify)
+                        .setContentTitle(l.size() == 1 ? "New message" : l.size() + " new messages")
+                        .setContentText("Unlock to read")
+                        .setCategory(Notification.CATEGORY_MESSAGE)
+                        .setContentIntent(open(c, peer, idFor(peer)))
+                        .setWhen(System.currentTimeMillis())
+                        .build());
         if (l.size() == 1) {
             b.setStyle(new Notification.BigTextStyle().bigText(text));
         } else {
