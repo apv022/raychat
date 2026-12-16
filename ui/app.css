@@ -62,9 +62,11 @@ body { background: var(--canvas); color: var(--label); font-family: var(--font-u
 .msg.them.last .bubble { border-bottom-left-radius: 6px; }
 .text { white-space: pre-wrap; }
 .bubble.deleted .text { font-style: italic; opacity: .7; }
-.meta { display: inline-block; margin-inline-start: var(--space-2); font-size: var(--fs-caption); opacity: .65; }
+.meta { display: inline-block; margin-inline-start: var(--space-2); color: inherit; font-size: var(--fs-caption); opacity: .65; }
+.msg.me .meta { opacity: .75; }
 .status { margin-top: 2px; color: var(--label-2); font-size: var(--fs-caption); }
-.quote { display: block; width: 100%; margin: 0 0 4px; padding: 4px 8px; border: 0; border-inline-start: 3px solid currentColor; border-radius: 6px; background: rgba(127, 127, 127, .14); color: inherit; font: inherit; font-size: var(--fs-footnote); text-align: start; cursor: pointer; opacity: .85; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* width 0 + min-width 100%: a long quoted line fills the bubble but never widens it. */
+.quote { display: block; width: 0; min-width: 100%; margin: 0 0 4px; padding: 4px 8px; border: 0; border-inline-start: 3px solid currentColor; border-radius: 6px; background: rgba(127, 127, 127, .14); color: inherit; font: inherit; font-size: var(--fs-footnote); text-align: start; cursor: pointer; opacity: .85; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .msg.flash .bubble { animation: flash 1.2s var(--ease-spring); }
 @keyframes flash { 0%, 40% { box-shadow: 0 0 0 3px var(--focus-ring); } 100% { box-shadow: 0 0 0 0 transparent; } }
 

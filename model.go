@@ -98,7 +98,7 @@ func fileLabel(f *fileRef) string {
 
 // duration is m:ss for a length in milliseconds.
 func duration(ms int64) string {
-	s := (ms + 500) / 1000
+	s := ms / 1000 // whole seconds, as the player shows them
 	return strconv.FormatInt(s/60, 10) + ":" + fmt.Sprintf("%02d", s%60)
 }
 

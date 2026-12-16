@@ -61,6 +61,7 @@ export function xhrUpload(file, meta, onProgress, XHR = globalThis.XMLHttpReques
       let body = null;
       try { body = JSON.parse(x.responseText); } catch { /* not JSON */ }
       if (x.status === 200 && body?.upload) resolve(body);
+      else if (!body?.error && x.status >= 502 && x.status <= 504) reject(Object.assign(new Error('Raychat restarted while this was uploading. Try again to send it.'), { code: 'restarted' }));
       else reject(Object.assign(new Error(body?.error?.message || `Upload failed (${x.status})`), { code: body?.error?.code || 'upload' }));
     };
     x.onerror = () => reject(Object.assign(new Error('network'), { code: 'network' }));
