@@ -14,6 +14,65 @@ and anything Sol (Codex) must pin or provide.
 Profile race regression: use synchronized memsol rename in the sibling Sol workspace.
 Exercise rename/avatar with live readers under race. Physical Android handoff remains open.
 
+## Messenger end to end (branch raychat-e2e, not merged, nothing tagged)
+
+Voice messages, attachments, one-to-one voice and video calls, and polish, on desktop and in
+Raychat's own Android app. Design: design/DESIGN.md "Attachments" and "Calls". Existing chats
+and identities are kept (new op fields only; old messages still render).
+
+Passed here (Linux cloud machine, no phone):
+- `make check`: gofmt, vet for linux/windows/darwin, `go test -race ./...`. Call tests also
+  `-race -count=3`.
+- `go run ./cmd/browsertest` in headless Chromium against memsol: ui/apptest 18 pass, ui/test
+  40 pass (composer, recorder states incl. mic denied, second recording, discard; attachment
+  tray, cancel, retry without duplicates, failed states; call ringing, answer, decline, missed,
+  mute, camera off, audio-only, end stops every track; Android Back and notification actions).
+- Two real Sol daemons from the pinned Sol source, two identities (Alice laptop, Bob desktop),
+  paired, clearnet over loopback, Raychat installed with `sol app install`, driven in headless
+  Chromium with a fake camera and mic: 9 of 9. Text both ways; a voice memo recorded, not sent
+  until Send, played by Bob; a 24 MB file arrives once with the same SHA-256; a saved copy
+  survives delete-for-everyone; text and a 3 MB file sent while Bob's Sol was stopped arrive
+  after it restarts; a 60 MB upload cut by killing Alice's Raychat, then Try again, gives
+  exactly one copy; a voice call over a Sol stream with audio both ways, the same security
+  code on both, mics off after End; a video call the other way with video both ways, camera
+  off seen by the peer, all tracks off after End; a missed call row; the voice message still
+  plays after Bob reloads the chat. Harness (Node, so kept out of this repo):
+  realsol/up.sh and realsol-e2e.mjs in the project files.
+- Android Java compiled with javac against android-all-14 (Robolectric jar) with a stub R:
+  no errors. Manifest parses.
+
+Simulated, not real:
+- Media is Chromium's fake camera and mic; the network is loopback, so no Wi-Fi to mobile
+  switch, NAT or packet loss. Laptop sleep is covered only by the 90 s redial in unit tests.
+- Android flows (picker, share sheet, Save, open with, call ring, Decline, Answer, audio
+  routing) are exercised through the page's bridge calls in ui/apptest, not on Android.
+
+Needs a real device (in this order):
+1. Build the APK (`make apk`). Not done here: dl.google.com is blocked from the cloud machine,
+   so no SDK build-tools or platform.
+2. Phone connects again to get the new scopes (blobs, dial) and the reconnect prompt reads well.
+3. Desktop calls the phone while it is locked: full-screen ring over the lock screen (Android 14
+   may need "Full screen notifications" allowed for Raychat), lock screen shows "Incoming
+   call" only, Answer and Decline from the notification, missed-call notice after 60 s.
+4. Phone calls desktop (voice, then video): audio both ways, same code on both, earpiece with
+   the screen off near the ear, speaker, wired and Bluetooth headset switching, camera switch.
+5. The status-bar mic and camera dots go away when the call ends, also when ended from the
+   desktop side; the call survives switching apps (foreground service mic/camera types).
+6. Voice memo on the phone: permission denied, then allowed; a phone call or another app
+   taking the mic mid-recording; send, reopen chat, play.
+7. Share a file into Raychat from another app; a large file over mobile data; turn on airplane
+   mode mid-upload, then Try again; Save and Open with on a phone that is nearly full.
+8. Message notifications through Doze, without message text on the lock screen.
+9. A call across two networks (phone on mobile data, desktop on home Wi-Fi) and switching
+   Wi-Fi to mobile during a call.
+
+Sol gaps (recorded, Sol not changed):
+- An external app (Raychat for Android) cannot receive Sol streams (`dial`), so phone to phone
+  calls cannot connect; the phone says to answer on a computer. Needs Sol to deliver incoming
+  streams to external apps.
+- Call media needs the page on the same machine as its backend (true for Sol's own browser
+  origin and the APK). A Raychat page opened from another machine cannot call.
+
 ## Beta 9: desktop launch, peer handoff and Sol profile
 
 - [ ] Launch (code done, commit "Launch as a Sol app", device check open). Root cause: there was
