@@ -17,13 +17,19 @@ const until = async (what, fn, ms = 6000) => {
   for (;;) {
     let v; try { v = fn(); } catch { v = null; }
     if (v) return v;
-    if (Date.now() > end) throw new Error('timed out waiting for ' + what);
+    if (Date.now() > end) throw new Error('timed out waiting for ' + what + (frame?.contentDocument?.querySelector('.msg.pending') ? ' (on its way: ' + frame.contentDocument.querySelector('.msg.pending').textContent.replace(/\s+/g, ' ').trim() + ')' : '') + (frame?.contentDocument?.querySelector('#voice:not([hidden])') ? ' (voice bar: ' + frame.contentDocument.querySelector('#voice').textContent.replace(/\s+/g, ' ').trim() + ')' : ''));
     await new Promise((r) => setTimeout(r, 25));
   }
 };
 let frame;
 async function openApp(hash) {
-  frame?.remove();
+  // Close the old page first: its event streams hold connections, and a browser allows only six
+  // to one host, so a later upload would wait behind them.
+  if (frame) {
+    frame.src = 'about:blank';
+    await new Promise((r) => frame.addEventListener('load', r, { once: true }));
+    frame.remove();
+  }
   frame = document.createElement('iframe');
   frame.width = 1000; frame.height = 700;
   frame.src = '/' + (hash ? '#' + encodeURIComponent(hash) : '');
@@ -115,6 +121,207 @@ test('names and pictures follow Sol without changing the chat', async () => {
   q('#text').value = 'synthetic after rename';
   q('#compose').requestSubmit();
   await until('sent', () => texts().includes('synthetic after rename'));
+});
+
+// ---- files and voice messages, Alice (this page) and Bob (his own app on the same memsol) ----
+
+// Bob was renamed Robert above: a chat is known by its person id.
+const inBob = () => q('#who sol-avatar')?.id === ids.Bob && !q('#text').disabled;
+const call = (who, action, args) => fetch('/__ctl/call?who=' + who, { method: 'POST', body: JSON.stringify({ action, args }) })
+  .then(async (r) => { if (!r.ok) throw new Error(await r.text()); return r.json(); });
+const bobHistory = () => call('Bob', 'raychat.history', { with: ids.Alice }).then((h) => h.messages);
+const sha = async (buf) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', buf))].map((b) => b.toString(16).padStart(2, '0')).join('');
+const bytes = (n) => { const b = new Uint8Array(n); for (let i = 0; i < n; i++) b[i] = (i * 31 + (i >> 8)) & 255; return b; };
+const untilAsync = async (what, fn, ms = 6000) => {
+  const end = Date.now() + ms;
+  for (;;) {
+    const v = await fn().catch(() => null);
+    if (v) return v;
+    if (Date.now() > end) throw new Error('timed out waiting for ' + what);
+    await new Promise((r) => setTimeout(r, 50));
+  }
+};
+const lastMine = () => [...doc().querySelectorAll('#msgs .msg.me[data-id]')].at(-1);
+async function pick(files, how = 'input') {
+  const W = frame.contentWindow;
+  const dt = new W.DataTransfer();
+  for (const f of files) dt.items.add(new W.File([f.data], f.name, { type: f.type || '' }));
+  if (how === 'drop') {
+    const chat = q('#chat');
+    chat.dispatchEvent(new W.DragEvent('dragenter', { bubbles: true, cancelable: true, dataTransfer: dt }));
+    assert.ok(chat.classList.contains('dropping'), 'the drop target shows');
+    chat.dispatchEvent(new W.DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
+  } else {
+    const input = q('#file');
+    input.files = dt.files;
+    input.dispatchEvent(new W.Event('change', { bubbles: true }));
+  }
+}
+
+test('a picked file shows its name and size, sends with a caption, and Bob gets the same bytes', async () => {
+  await openApp(ids.Bob);
+  await until('bob chat', () => inBob());
+  assert.ok(!q('#mic').hidden && q('#send').hidden, 'the mic shows while the box is empty');
+  const data = bytes(200 * 1024 + 17);
+  await pick([{ name: 'report draft.bin', data }]);
+  await until('tray chip', () => q('#tray .chip'));
+  assert.ok(!q('#tray').hidden);
+  assert.equal(q('#tray .chip strong').textContent, 'report draft.bin');
+  assert.ok(q('#tray .chip small').textContent.includes('KB'));
+  assert.ok(!q('#send').hidden && q('#mic').hidden, 'Send replaces the mic once there is something to send');
+  q('#text').value = 'synthetic caption for the file';
+  q('#compose').requestSubmit();
+  await until('tray cleared', () => q('#tray').hidden);
+  await until('file in chat', () => lastMine()?.querySelector('.att-file strong')?.textContent === 'report draft.bin');
+  assert.equal(lastMine().querySelector('.text').textContent, 'synthetic caption for the file');
+  assert.ok(!doc().querySelector('.msg.pending'), 'nothing left on its way');
+  const m = await untilAsync('file at Bob', async () => { const x = (await bobHistory()).at(-1); return x?.text === 'synthetic caption for the file' && x; });
+  assert.equal(m.file.name, 'report draft.bin');
+  assert.equal(m.file.size, data.length);
+  const got = await fetch('/__ctl/get?who=Bob&path=' + encodeURIComponent(m.file.url)).then((r) => r.arrayBuffer());
+  assert.equal(await sha(got), await sha(data), 'Bob decrypts the same bytes');
+});
+
+test('drag and drop attaches; two files go as two messages; Remove takes one out first', async () => {
+  await openApp(ids.Bob);
+  await until('bob chat', () => inBob());
+  await pick([{ name: 'one.txt', data: bytes(10), type: 'text/plain' }, { name: 'two.txt', data: bytes(20), type: 'text/plain' }, { name: 'three.txt', data: bytes(30), type: 'text/plain' }], 'drop');
+  await until('three chips', () => doc().querySelectorAll('#tray .chip').length === 3);
+  assert.ok(!q('#chat').classList.contains('dropping'));
+  q('#tray .chip:nth-child(3) [data-untray]').click();
+  await until('two chips', () => doc().querySelectorAll('#tray .chip').length === 2);
+  const before = (await bobHistory()).length;
+  q('#compose').requestSubmit();
+  await until('two sent', () => [...doc().querySelectorAll('#msgs .msg.me .att-file strong')].map((e) => e.textContent).join() .includes('one.txt,two.txt'));
+  const after = await untilAsync('both at Bob', async () => { const h = await bobHistory(); return h.length >= before + 2 && h; });
+  assert.equal(after.length, before + 2);
+  assert.deepEqual(after.slice(-2).map((m) => m.file.name), ['one.txt', 'two.txt']);
+});
+
+test('a lost connection: the upload and the send fail, Try again sends once', async () => {
+  await openApp(ids.Bob);
+  await until('bob chat', () => inBob());
+  const before = (await bobHistory()).length;
+  await ctl('fail?what=upload&n=1');
+  await pick([{ name: 'retry me.bin', data: bytes(300 * 1024) }]);
+  q('#compose').requestSubmit();
+  await until('upload failed', () => q('.msg.pending.failed [data-act="retry"]'));
+  assert.ok(q('.msg.pending.failed .att-file strong').textContent === 'retry me.bin', 'the name stays');
+  await ctl('fail?what=send&n=1');
+  const first = q('.msg.pending.failed');
+  const btn = q('.msg.pending.failed [data-act="retry"]');
+  q('.msg.pending.failed [data-act="retry"]').click();
+  await until('send failed', () => q('.msg.pending.failed') !== first && q('.msg.pending.failed [data-act="retry"]'));
+  assert.equal((await bobHistory()).length, before, 'nothing reached Bob yet');
+  q('.msg.pending.failed [data-act="retry"]').click();
+  await until('sent', () => !doc().querySelector('.msg.pending') && lastMine()?.querySelector('.att-file strong')?.textContent === 'retry me.bin');
+  const after = await untilAsync('at Bob', async () => { const h = await bobHistory(); return h.length > before && h; });
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal((await bobHistory()).length, before + 1, 'exactly one message');
+  assert.equal(after.at(-1).file.size, 300 * 1024);
+});
+
+test("Bob's picture shows inline and his voice message plays, also after reopening the chat", async () => {
+  await ctl('sendfile?who=Bob&to=Alice&type=png&name=sunset.png');
+  await ctl('sendfile?who=Bob&to=Alice&type=wav&name=memo.wav&kind=voice&dur=2000');
+  await openApp(ids.Bob);
+  await until('bob chat', () => inBob());
+  const img = await until('picture', () => { const i = q('.msg.them .img-box img'); return i?.complete && i.naturalWidth ? i : null; });
+  assert.equal(img.naturalWidth, 120);
+  img.click();
+  await until('picture viewer', () => q('#picture-body img.picture-full'));
+  assert.ok(q('#picture-body').textContent.includes('sunset.png'));
+  q('#picture').close?.();
+  const player = await until('voice player', () => q('.msg.them .vplayer'));
+  assert.equal(player.querySelector('.vtime').textContent, '0:02');
+  const at = (p) => Number(p.querySelector('.vwave').getAttribute('aria-valuenow'));
+  player.querySelector('.vplay').click();
+  await until('playing', () => player.classList.contains('playing'));
+  await until('position moves', () => at(player) >= 1, 4000);
+  // Reopen: another chat, then back. The player is new and plays again.
+  goto(ids.Carol);
+  await until('carol', () => q('#who sol-avatar')?.id === ids.Carol);
+  assert.ok(!player.isConnected && !player.classList.contains('playing'), 'leaving the chat stops playback');
+  goto(ids.Bob);
+  const again = await until('player again', () => q('.msg.them .vplayer'));
+  assert.equal(at(again), 0, 'starts from the beginning');
+  again.querySelector('.vplay').click();
+  await until('playing again', () => again.classList.contains('playing'));
+  await until('moves again', () => at(again) >= 1, 4000);
+  again.querySelector('.vplay').click();
+  await until('paused', () => !again.classList.contains('playing'));
+  // Scrub: the keyboard moves the position.
+  again.querySelector('.vwave').dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
+  assert.equal(at(again), 0);
+});
+
+test('record a voice message with the fake microphone: live timer, stop, listen, send; the mic goes off', async () => {
+  await openApp(ids.Bob);
+  await until('bob chat', () => inBob());
+  const W = frame.contentWindow;
+  const tracks = [];
+  const real = W.navigator.mediaDevices.getUserMedia.bind(W.navigator.mediaDevices);
+  W.navigator.mediaDevices.getUserMedia = async (c) => { const s = await real(c); tracks.push(...s.getTracks()); return s; };
+  q('#mic').click();
+  await until('recording', () => q('#voice .rec-dot'), 8000);
+  assert.ok(q('#row').hidden, 'the bar takes the composer\'s place');
+  await until('timer runs', () => q('#voice [data-clock]').textContent === '0:01', 4000);
+  assert.ok(tracks.some((t) => t.readyState === 'live'), 'the mic is on while recording');
+  q('#voice [data-v="stop"]').click();
+  await until('review', () => q('#voice .vplayer'));
+  assert.ok(tracks.every((t) => t.readyState === 'ended'), 'the mic is off after Stop');
+  assert.equal((await bobHistory()).filter((m) => m.file?.kind === 'voice' && m.me === false).length, 0, 'nothing sent before Send');
+  q('#voice [data-v="send"]').click();
+  await until('composer back', () => !q('#row').hidden && q('#voice').hidden);
+  await until('voice in chat', () => lastMine()?.querySelector('.vplayer'), 8000);
+  const m = await untilAsync('voice at Bob', async () => { const x = (await bobHistory()).at(-1); return x?.file?.kind === 'voice' && x; });
+  assert.ok(m.file.duration_ms >= 1000 && m.file.duration_ms < 10000, 'duration ' + m.file.duration_ms);
+  assert.equal(m.file.wave.length, 48);
+  assert.ok(m.file.name.startsWith('Voice message'), m.file.name);
+  const got = await fetch('/__ctl/get?who=Bob&path=' + encodeURIComponent(m.file.url));
+  assert.ok((await got.arrayBuffer()).byteLength > 500, 'Bob gets the audio');
+});
+
+test('a second recording, discard, and the page hiding mid-recording keep nothing sent', async () => {
+  await openApp(ids.Bob);
+  await until('bob chat', () => inBob());
+  const before = (await bobHistory()).length;
+  q('#mic').click();
+  await until('recording', () => q('#voice .rec-dot'), 8000);
+  q('#voice [data-v="discard"]').click();
+  await until('gone', () => q('#voice').hidden && !q('#row').hidden);
+  q('#mic').click();
+  await until('recording 2', () => q('#voice .rec-dot'), 8000);
+  await new Promise((r) => setTimeout(r, 900));
+  Object.defineProperty(doc(), 'visibilityState', { value: 'hidden', configurable: true });
+  doc().dispatchEvent(new Event('visibilitychange'));
+  await until('kept for review', () => q('#voice .vplayer'));
+  assert.ok(q('#voice .vbar-note').textContent.includes('background'));
+  q('#voice [data-v="discard"]').click();
+  assert.equal((await bobHistory()).length, before, 'nothing went to Bob');
+});
+
+test('mic denied: the bar says how to allow it; Bob offline: his file says it arrives later', async () => {
+  await openApp(ids.Bob);
+  await until('bob chat', () => inBob());
+  frame.contentWindow.navigator.mediaDevices.getUserMedia = () => Promise.reject(new DOMException('denied', 'NotAllowedError'));
+  q('#mic').click();
+  await until('denied note', () => q('#voice .vbar-msg')?.textContent.includes('blocked'));
+  q('#voice [data-v="dismiss"]').click();
+  await until('closed', () => q('#voice').hidden);
+  // Bob sends, then goes offline before Alice's app fetches it.
+  await ctl('sendfile?who=Bob&to=Alice&type=bin&size=5000&name=later.bin');
+  await ctl('online?who=Bob&on=0');
+  try {
+    await until('card', () => [...doc().querySelectorAll('.msg.them .att-file strong')].some((e) => e.textContent === 'later.bin'));
+    const h = await fetch('/_sol/v1/actions/call', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'raychat.history', args: { with: ids.Bob } }) }).then((r) => r.json());
+    const f = h.messages.at(-1).file;
+    const r = await frame.contentWindow.fetch(f.url);
+    assert.equal(r.status, 503);
+    assert.ok((await r.json()).error.message.includes('offline'));
+  } finally {
+    await ctl('online?who=Bob&on=1');
+  }
 });
 
 run(async () => {});

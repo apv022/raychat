@@ -39,15 +39,22 @@
       </div>
       <form id="compose" class="compose glass" autocomplete="off">
         <div id="ctx" class="ctx" hidden></div>
-        <div class="row">
+        <div id="tray" class="tray" aria-label="Files to send" hidden></div>
+        <div id="voice" class="vbar" aria-label="Voice message" hidden></div>
+        <div id="row" class="row">
+          <button id="attach" class="plain icon-btn" type="button" aria-label="Attach files"><sol-icon name="rc-attach"></sol-icon></button>
+          <input id="file" type="file" multiple hidden>
           <textarea id="text" rows="1" placeholder="Message" aria-label="Message" enterkeyhint="send"></textarea>
-          <button id="send" class="primary icon-btn" type="submit" aria-label="Send"><sol-icon name="send"></sol-icon></button>
+          <button id="mic" class="plain icon-btn" type="button" aria-label="Record a voice message"><sol-icon name="rc-mic"></sol-icon></button>
+          <button id="send" class="primary icon-btn" type="submit" aria-label="Send" hidden><sol-icon name="send"></sol-icon></button>
         </div>
       </form>
+      <div class="drop-hint" aria-hidden="true"><sol-icon name="upload"></sol-icon> Drop to attach</div>
     </section>
   </main>
 </div>
 <sol-dialog id="keys" heading="Encryption keys"><div id="keys-body"></div></sol-dialog>
+<sol-dialog id="picture" heading="Picture"><div id="picture-body"></div></sol-dialog>
 <script type="module" src="/app.js"></script>
 </body>
 </html>

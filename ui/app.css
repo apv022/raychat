@@ -95,3 +95,71 @@ body { background: var(--canvas); color: var(--label); font-family: var(--font-u
 .me:empty { display: none; }
 .me sol-avatar { --size: 28px; }
 .me-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---- composer: attach, mic, tray, voice bar ---- */
+.compose .row > .icon-btn { width: 36px; height: 36px; flex: none; }
+.compose [hidden] { display: none !important; }
+#attach, #mic { color: var(--label-2); }
+#attach:hover, #mic:hover { color: var(--label); }
+.tray { display: flex; gap: var(--space-2); overflow-x: auto; padding: 0 0 var(--space-2); scrollbar-width: thin; }
+.chip { display: flex; align-items: center; gap: var(--space-2); flex: none; max-width: 240px; padding: 4px 4px 4px 8px; border-radius: 12px; background: var(--surface); box-shadow: 0 0 0 var(--hairline) var(--separator); }
+.chip img { width: 36px; height: 36px; border-radius: 8px; object-fit: cover; }
+.chip sol-icon { --size: 22px; color: var(--label-2); }
+.att-name { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
+.att-name strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-size: var(--fs-subhead); }
+.att-name small { opacity: .7; font-size: var(--fs-caption); }
+.vbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-height: 44px; }
+.vbar .grow { flex: 1; min-width: 0; }
+.vbar-msg { color: var(--label-2); font-size: var(--fs-subhead); }
+.vbar-note { flex-basis: 100%; margin: 0; font-size: var(--fs-footnote); }
+.vbar .danger { color: var(--red, #e5484d); }
+.rec-dot { width: 10px; height: 10px; flex: none; border-radius: 50%; background: var(--red, #e5484d); animation: recpulse 1.2s ease-in-out infinite; }
+@keyframes recpulse { 50% { opacity: .35; } }
+.vclock { font-variant-numeric: tabular-nums; font-size: var(--fs-subhead); min-width: 3.2em; }
+.live-wave { height: 32px; --wave-played: var(--red, #e5484d); --wave-rest: var(--red, #e5484d); }
+.stop { width: 36px; height: 36px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; }
+.stop-sq { width: 12px; height: 12px; border-radius: 3px; background: currentColor; }
+.drop-hint { display: none; position: absolute; inset: var(--space-3); z-index: 5; align-items: center; justify-content: center; gap: var(--space-2); border: 2px dashed var(--tint); border-radius: 16px; background: var(--tint-subtle); color: var(--tint); font-weight: 600; pointer-events: none; }
+#chat.dropping ~ .drop-hint, #chat.dropping .drop-hint { display: flex; }
+
+/* ---- the compact voice player (composer review and messages) ---- */
+.vplayer { display: flex; align-items: center; gap: var(--space-2); min-width: 0; width: 100%; --wave-played: var(--tint); --wave-rest: color-mix(in srgb, var(--label-2) 45%, transparent); }
+.vplay { width: 32px; height: 32px; flex: none; display: inline-flex; align-items: center; justify-content: center; padding: 0; border: 0; border-radius: 50%; background: var(--tint); color: var(--on-tint); cursor: pointer; }
+.vplay sol-icon { --size: 16px; }
+.vwave { position: relative; flex: 1; min-width: 60px; height: 28px; cursor: pointer; touch-action: none; border-radius: 4px; outline: none; }
+.vwave:focus-visible { box-shadow: 0 0 0 2px var(--focus-ring); }
+.vwave canvas { display: block; width: 100%; height: 100%; }
+.vtime { flex: none; min-width: 2.8em; font-size: var(--fs-caption); font-variant-numeric: tabular-nums; opacity: .8; text-align: end; }
+.media-retry { display: none; }
+.vplayer.failed .media-retry { display: block; flex-basis: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-size: var(--fs-caption); text-align: start; text-decoration: underline; cursor: pointer; opacity: .85; }
+.vplayer.failed { flex-wrap: wrap; }
+.msg.me .vplayer { --wave-played: var(--on-tint); --wave-rest: color-mix(in srgb, var(--on-tint) 45%, transparent); }
+.msg.me .vplay { background: var(--on-tint); color: var(--tint); }
+
+/* ---- attachments in bubbles ---- */
+.media { display: block; }
+.media.voice { width: min(260px, 60vw); padding: 2px 0; }
+.bubble.has-voice { min-width: 220px; }
+.bubble.has-image { padding: 3px; }
+.bubble.has-image .text, .bubble.has-image .meta, .bubble.has-image .quote { margin-inline: 9px; }
+.media.image { padding: 0; border: 0; background: none; cursor: zoom-in; border-radius: 15px; overflow: hidden; }
+.img-box { display: block; }
+.img-box img { display: block; max-width: min(320px, 65vw); max-height: 360px; border-radius: 15px; object-fit: cover; }
+.img-box.failed img { display: none; }
+.img-box.failed .media-retry { display: block; padding: var(--space-4) var(--space-3); font-size: var(--fs-footnote); text-decoration: underline; }
+.att-file { display: flex; align-items: center; gap: var(--space-2); min-width: 200px; max-width: 320px; padding: 4px 0; }
+.att-file > sol-icon { --size: 28px; flex: none; opacity: .85; }
+.att-file .att-name { flex: 1; }
+.att-file .icon-btn { color: inherit; flex: none; }
+.att-media { display: block; max-width: min(320px, 65vw); margin-top: 4px; border-radius: 10px; }
+.picture-full { display: block; max-width: 100%; max-height: 70vh; margin: 0 auto; border-radius: 8px; }
+.picture-bar { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); margin-top: var(--space-2); }
+
+/* ---- messages on their way ---- */
+.msg.pending .bubble { opacity: .75; }
+.msg.pending.failed .bubble { opacity: 1; box-shadow: 0 0 0 1.5px var(--red, #e5484d); }
+.out-state { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.out-state.failed { color: var(--red, #e5484d); }
+.out-state progress { width: 80px; height: 4px; }
+button.link { padding: 0; border: 0; background: none; color: var(--tint); font: inherit; text-decoration: underline; cursor: pointer; }
+.out-state.failed button.link { color: inherit; }
