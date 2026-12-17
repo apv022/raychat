@@ -1,33 +1,79 @@
 name: Signed Latest
 on:
+  workflow_dispatch: {}
   push:
     branches: [main]
     paths-ignore: ['**/*.md', 'docs/**', '.github/**', 'scripts/release/**']
 permissions:
-  contents: write
+  contents: read
 concurrency:
-  group: signed-latest
+  group: signed-latest-${{ github.event_name }}
   cancel-in-progress: false
 jobs:
-  release:
-    if: github.repository == 'apv022/raychat' && github.ref_name == github.event.repository.default_branch && github.actor == 'apv022'
+  preflight:
+    outputs:
+      changed: ${{ steps.baseline.outputs.changed }}
+    if: github.repository == 'apv022/raychat' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && github.actor == 'apv022'
     runs-on: ubuntu-latest
     timeout-minutes: 55
     steps:
       - uses: actions/checkout@v6
         with:
           path: raychat
+          persist-credentials: false
           fetch-depth: 0
       - uses: actions/checkout@v6
         with:
           repository: apv022/sol
-          ref: d257ae922fb5cd3337eac74965700f1d5ae53ca2
+          ref: 1513fe73b9846838373879d09408df487b67d338
           path: sol
           persist-credentials: false
       - uses: actions/setup-go@v6
         with:
           go-version-file: raychat/go.mod
-          cache-dependency-path: '**/go.sum'
+          cache: false
+
+      - name: Verify signed baseline and detect payload changes
+        id: baseline
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          prior=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          [[ $prior =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          git -C raychat merge-base --is-ancestor "$prior" HEAD
+          gh release download "$prior" -R "$GITHUB_REPOSITORY" -D previous
+          unset GH_TOKEN
+          previous=$PWD/previous
+          (cd sol && go run ./cmd/releasecheck raychat "${prior#v}" "$previous")
+          git -C raychat diff --name-only "$prior" HEAD -- . ':!*.md' ':!docs/' ':!.github/' ':!scripts/' ':!design/' ':!*_test.go' ':!cmd/browsertest/' ':!cmd/raychat-dev/' ':!cmd/solcrypt-dev/' ':!android/test/' ':!testdata/' ':!extension/test/' ':!.gitignore' > changed
+          if test -s changed; then echo "changed=true" >> "$GITHUB_OUTPUT"; fi
+      - name: Check source without release credentials
+        working-directory: raychat
+        run: make check
+  release:
+    needs: preflight
+    permissions:
+      contents: write
+    if: github.event_name == 'push' && needs.preflight.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: raychat
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/checkout@v6
+        with:
+          repository: apv022/sol
+          ref: 1513fe73b9846838373879d09408df487b67d338
+          path: sol
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: raychat/go.mod
+          cache: false
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
