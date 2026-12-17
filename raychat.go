@@ -113,7 +113,6 @@ type App struct {
 	shared   map[string]bool              // peers whose dm feed this run already shared with them
 	notified map[string]bool              // peers with an unread notice already posted
 	live     bool                         // past the first sync: new messages notify
-	alerted  time.Time                    // Notify mode: newest message time already alerted (persisted)
 
 	resubscribeWait time.Duration // pause between attempts to follow events again
 
@@ -453,8 +452,8 @@ func (a *App) pull(ctx context.Context, addr string) error {
 	}
 	a.pullMu.Lock()
 	defer a.pullMu.Unlock()
-	var notices []notice
 	for {
+		var notices []notice
 		a.mu.Lock()
 		from := a.cursors[addr] + 1
 		a.mu.Unlock()
@@ -474,18 +473,21 @@ func (a *App) pull(ctx context.Context, addr string) error {
 			}
 			a.cursors[addr] = e.Pos
 		}
+		live := a.live
 		a.mu.Unlock()
+		a.tell(ctx, notices)
+		if live && a.cfg.Notify != nil && !keys && owner == peer && len(es) > 0 {
+			a.saveAlerted()
+		}
 		if len(es) < 500 {
 			break
 		}
 	}
-	a.tell(ctx, notices)
 	return nil
 }
 
 // tell delivers notices. a.mu not held.
 func (a *App) tell(ctx context.Context, notices []notice) {
-	alerted := false
 	for _, n := range notices {
 		switch {
 		case n.read:
@@ -494,18 +496,13 @@ func (a *App) tell(ctx context.Context, notices []notice) {
 			}
 		case n.alert != nil:
 			a.cfg.Notify(*n.alert)
-			alerted = true
 		default:
 			a.notify(ctx, n.peer)
 		}
 	}
-	if alerted {
-		a.saveAlerted()
-	}
 }
 
-// alertedFile keeps the newest alerted message time, so a restart neither repeats alerts nor
-// misses messages that arrived while the app was down.
+// alertedFile keeps this reader’s incoming feed positions, not peer wall-clock times.
 func (a *App) alertedFile() string {
 	if a.cfg.DataDir == "" {
 		return ""
@@ -519,7 +516,16 @@ func (a *App) saveAlerted() {
 		return
 	}
 	a.mu.Lock()
-	b, _ := json.Marshal(map[string]time.Time{"upto": a.alerted})
+	positions := make(map[string]uint64)
+	for addr, pos := range a.cursors {
+		if owner, peer, keys, ok := a.classify(addr); ok && !keys && owner == peer {
+			positions[addr] = pos
+		}
+	}
+	b, _ := json.Marshal(struct {
+		Device    string            `json:"device"`
+		Positions map[string]uint64 `json:"positions"`
+	}{a.dev, positions})
 	a.mu.Unlock()
 	if err := writeAtomic(path, b); err != nil {
 		a.logf("raychat: save alerted: %v", err)
@@ -532,32 +538,27 @@ func (a *App) catchUpAlerts() {
 	if a.cfg.Notify == nil {
 		return
 	}
-	var saved struct{ Upto time.Time }
+	var saved struct {
+		Upto      time.Time // old releases used sender timestamps; migrate on the first restart
+		Device    string
+		Positions map[string]uint64
+	}
 	first := true
 	if path := a.alertedFile(); path != "" {
-		if b, err := os.ReadFile(path); err == nil && json.Unmarshal(b, &saved) == nil {
+		if b, err := os.ReadFile(path); err == nil && json.Unmarshal(b, &saved) == nil && (saved.Positions == nil || saved.Device == a.dev) {
 			first = false
 		}
 	}
 	var alerts []Alert
 	a.mu.Lock()
-	a.alerted = saved.Upto
 	if !first {
 		for peer, c := range a.convos {
 			for _, m := range c.msgs {
-				if m.from == peer && m.time.After(saved.Upto) && !c.deleted[m.from+"/"+m.id] && a.unreadMsgLocked(c, m) {
+				if m.from == peer && afterAlertCheckpoint(m, saved.Positions, saved.Upto) && !c.deleted[m.from+"/"+m.id] && a.unreadMsgLocked(c, m) {
 					alerts = append(alerts, Alert{Peer: peer, Name: a.nameLocked(peer), ID: m.id, Text: m.text, Time: m.time})
 				}
 			}
 		}
-	}
-	for _, m := range alerts {
-		if m.Time.After(a.alerted) {
-			a.alerted = m.Time
-		}
-	}
-	if first {
-		a.alerted = time.Now()
 	}
 	a.mu.Unlock()
 	sort.Slice(alerts, func(i, j int) bool { return alerts[i].Time.Before(alerts[j].Time) })
@@ -566,9 +567,14 @@ func (a *App) catchUpAlerts() {
 		ns[i] = notice{peer: alerts[i].Peer, alert: &alerts[i]}
 	}
 	a.tell(context.Background(), ns)
-	if first {
-		a.saveAlerted()
+	a.saveAlerted()
+}
+
+func afterAlertCheckpoint(m *message, positions map[string]uint64, legacy time.Time) bool {
+	if positions == nil {
+		return m.time.After(legacy)
 	}
+	return m.pos > positions[m.feed]
 }
 
 // foldKey records a device's published key, the newest one per device winning. a.mu held.

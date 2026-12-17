@@ -744,3 +744,54 @@ func TestKeysWithoutDeviceNames(t *testing.T) {
 		t.Fatalf("key row %v, want name %q", k, want)
 	}
 }
+
+// olderArrival models a message persisted by Sol after a newer message, but
+// with an older sender timestamp. The contents and ordering remain unchanged.
+type olderArrival struct {
+	sol.API
+	feed string
+}
+
+func (f olderArrival) Read(ctx context.Context, feed string, from uint64, limit int) ([]sol.Entry, error) {
+	es, err := f.API.Read(ctx, feed, from, limit)
+	if feed == f.feed {
+		es = append([]sol.Entry(nil), es...)
+		for i := range es {
+			if es[i].Pos == 2 {
+				es[i].Time = time.Unix(1, 0)
+			}
+		}
+	}
+	return es, err
+}
+
+func TestNotifyOlderArrivalAfterRestart(t *testing.T) {
+	_, a, b := pair(t)
+	dir := t.TempDir()
+	bot := start(t, b.Devices[0], b, "")
+	api := olderArrival{API: a.Devices[0].Client(AppID), feed: sol.Address(b.ID, AppID, "dm."+a.ID)}
+	startPhone := func(rec *alerts) *App {
+		phone := New(api, rec.cfg(dir, t))
+		if err := phone.Start(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(phone.Stop)
+		return phone
+	}
+	live := &alerts{}
+	phone := startPhone(live)
+	bot.must("raychat.send", map[string]any{"to": "Alice", "text": "newer timestamp"})
+	eventually(t, "live alert", func() bool { return len(live.texts()) == 1 })
+	phone.Stop()
+	bot.must("raychat.send", map[string]any{"to": "Alice", "text": "late arrival"})
+	after := &alerts{}
+	startPhone(after).Stop()
+	if got := after.texts(); len(got) != 1 || got[0] != "late arrival" {
+		t.Fatalf("catch-up: %v", got)
+	}
+	again := &alerts{}
+	startPhone(again).Stop()
+	if got := again.texts(); len(got) != 0 {
+		t.Fatalf("repeated alert at restart: %v", got)
+	}
+}

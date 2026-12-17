@@ -38,6 +38,7 @@ Exercise rename/avatar with live readers under race. Physical Android handoff re
   from the Sol directory. The same-origin proxy serves only the current self/contact avatar
   with the existing people permission, including in the authenticated Android WebView.
   Verify remote profile changes and removal across actual paired devices during the beta.
+  HTTP regression covers old, replaced and removed contact avatars; denied responses are not cached.
 
 ## Sol device privacy (v0.3 sweep)
 
@@ -67,12 +68,13 @@ Beta 8 Pass 1, state at the commit that added `TestNotifyExactlyOnceAcrossSleepA
 - Untested (device only): Android Doze/app standby killing the backend or foreground
   service, OS notification delivery and channel settings, Backend.java restart on exit code,
   two real Sol nodes over a real network drop.
-- Known weak spot, not fixed: `catchUpAlerts` after a restart compares the sender's entry time
-  with the newest alerted time, so a message written offline with an older timestamp that syncs
-  only after a newer one was alerted is not alerted on catch-up (live arrival is not affected).
-  An id-based alerted set would remove it.
-- Next: install the APK on a phone, put it to sleep (Doze) with Sol reachable, send from a
-  second device, and confirm one notification per message; then decide on the id-based set.
+- Catch-up uses persisted incoming feed positions, not sender clocks. A delayed entry with
+  an older timestamp alerts once on a clean restart (synthetic memsol regression).
+  Legacy timestamp checkpoints migrate on first startup. Notification delivery and disk writes
+  are not atomic: an abrupt kill before the checkpoint can repeat a delivered alert.
+- Next: exercise genuine Android Doze and restart on the physical phone; test what happens if
+  the on-device Sol feed database is restored independently of Raychat's data directory.
+
 
 ## Physical phone notification smoke
 

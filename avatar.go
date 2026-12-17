@@ -28,6 +28,8 @@ func (a *App) avatarURL(person, hash string) string {
 }
 
 func (a *App) serveAvatar(w http.ResponseWriter, r *http.Request) {
+	// A denial must not outlive the directory snapshot either.
+	w.Header().Set("Cache-Control", "private, no-store")
 	source, ok := a.api.(avatarSource)
 	hash := "sha256:" + r.PathValue("hash")
 	if !ok || !avatarHash.MatchString(hash) {
@@ -63,6 +65,5 @@ func (a *App) serveAvatar(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", media)
-	w.Header().Set("Cache-Control", "private, no-store")
 	_, _ = w.Write(b)
 }

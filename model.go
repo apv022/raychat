@@ -26,6 +26,8 @@ type op struct {
 // fold does not depend on the order entries arrive in.
 type message struct {
 	id, from, reply string
+	feed            string
+	pos             uint64
 	time            time.Time
 	text            string
 }
@@ -95,15 +97,12 @@ func (a *App) foldDM(addr, owner, peer string, e sol.Entry) *notice {
 		if !validText(o.Text) || (o.Reply != "" && !idRe.MatchString(o.Reply)) {
 			return nil
 		}
-		m := &message{id: env.ID, from: owner, reply: o.Reply, time: e.Time, text: o.Text}
+		m := &message{id: env.ID, from: owner, feed: addr, pos: e.Pos, reply: o.Reply, time: e.Time, text: o.Text}
 		c.msgs[k] = m
 		if owner != peer || !a.live || c.deleted[k] || !a.unreadMsgLocked(c, m) {
 			return nil
 		}
 		if a.cfg.Notify != nil {
-			if m.time.After(a.alerted) {
-				a.alerted = m.time
-			}
 			return &notice{peer: peer, alert: &Alert{Peer: peer, Name: a.nameLocked(peer), ID: m.id, Text: m.text, Time: m.time}}
 		}
 		if !a.notified[peer] {
