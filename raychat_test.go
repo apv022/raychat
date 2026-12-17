@@ -901,3 +901,37 @@ func TestSendAfterRevocation(t *testing.T) {
 		t.Fatal("send after unpair was not blocked")
 	}
 }
+
+func TestDesktopInboxCatchUp(t *testing.T) {
+	_, a, b := pair(t)
+	dir := t.TempDir()
+	open := func() *node { return start(t, b.Devices[0], b, dir) }
+	alice := start(t, a.Devices[0], a, "")
+	open().app.Stop()
+	send := func() { alice.must("raychat.send", map[string]any{"to": b.ID, "text": "private fixture"}) }
+	send()
+	send()
+	bob := open()
+	if len(b.Inbox()) != 1 {
+		t.Fatal("expected one notice for two offline messages")
+	}
+	bob.app.Stop()
+	send()
+	bob = open()
+	send()
+	bob.history(a.ID)
+	if len(b.Inbox()) != 1 {
+		t.Fatal("unread conversation notified again across restart")
+	}
+	bob.must("raychat.mark_read", map[string]any{"with": a.ID})
+	bob.app.Stop()
+	send()
+	bob = open()
+	if len(b.Inbox()) != 2 {
+		t.Fatal("missing notice after read and restart")
+	}
+	data, err := os.ReadFile(bob.app.alertedFile())
+	if err != nil || bytes.Contains(data, []byte("private fixture")) {
+		t.Fatal("expected a private position-only checkpoint")
+	}
+}

@@ -96,7 +96,9 @@ receipt. Unread = peer messages after my newest receipt.
 
 On Android, see "Android": every message notifies, with its text. On desktop, when a new message from the peer arrives while Raychat runs and the conversation has unread
 messages, Raychat posts one Sol inbox notice, "New message from <name>", with **no text** (the
-inbox is outside the encryption). No more notices for that conversation until it is read.
+inbox is outside the encryption). No more notices for that conversation until it is read. Desktop also checks incoming feed
+positions on restart to cover unread messages that arrived during downtime or initial sync.
+The first run with no saved positions treats existing history as the baseline.
 
 ## Actions
 

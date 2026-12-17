@@ -117,7 +117,20 @@ Follow up the intermittent Firefox ui/apptest timeout waiting for renamed. Keep 
 - Synthetic memsol checks cover pairing while disconnected, encrypted feed catch-up,
   one Notify callback, and removing a device or contact from the sender's directory
   while old keys remain cached. The directory test simulates removal only.
-- Still open on isolated real Sol nodes with approved test identities: authenticated
-  pairing, anchor-only delivery with sender offline, revocation and OS alerts.
+- Tested the Linux package on three real Sol a2e4901d75b1 daemons (temporary
+  identities, loopback direct transport, nearby off). Join a sender anchor,
+  pair by invite, install Raychat on sender and recipient, send via sol do,
+  mark read, stop recipient, send again, wait for identical signed v1 DM logs
+  at the anchor, stop sender, then restart recipient. History recovered both
+  messages. Sol inbox showed two text-free notices, one per unread period,
+  with unchanged IDs after another restart and sender reconnect.
+- Fixed missed Sol inbox notices when anchor replication wins the race with
+  Raychat startup. Desktop keeps incoming positions in inbox-positions.json
+  separately from Android. First launch establishes a baseline. A crash between
+  posting and saving can repeat a notice, and failed inbox posts are not retried.
+- Unpair while connected propagated to both sides. With recipient offline the
+  sender blocked sends before and after recipient restart, but the recipient
+  still listed the contact after 30 seconds. Sol only notifies online sessions.
+  Follow up offline unpair propagation in Sol. OS alerts remain unverified.
   Check cold and warm Android peer intents and sleep/restart on a physical phone.
   Voice has no action or encrypted op in the current contract.

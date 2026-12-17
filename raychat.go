@@ -480,7 +480,7 @@ func (a *App) pull(ctx context.Context, addr string) error {
 		live := a.live
 		a.mu.Unlock()
 		a.tell(ctx, notices)
-		if live && a.cfg.Notify != nil && !keys && owner == peer && len(es) > 0 {
+		if live && !keys && owner == peer && len(es) > 0 {
 			a.saveAlerted()
 		}
 		if len(es) < 500 {
@@ -511,6 +511,9 @@ func (a *App) alertedFile() string {
 	if a.cfg.DataDir == "" {
 		return ""
 	}
+	if a.cfg.Notify == nil {
+		return filepath.Join(a.cfg.DataDir, "inbox-positions.json")
+	}
 	return filepath.Join(a.cfg.DataDir, "alerted.json")
 }
 
@@ -536,10 +539,10 @@ func (a *App) saveAlerted() {
 	}
 }
 
-// catchUpAlerts, in Notify mode, alerts the unread messages that arrived since the last alert
+// catchUpAlerts reports unread messages that arrived since the last checkpoint
 // before this start. On the very first start there is nothing to catch up: history is not news.
 func (a *App) catchUpAlerts() {
-	if a.cfg.Notify == nil {
+	if a.cfg.DataDir == "" {
 		return
 	}
 	var saved struct {
@@ -554,22 +557,38 @@ func (a *App) catchUpAlerts() {
 		}
 	}
 	var alerts []Alert
+	var ns []notice
 	a.mu.Lock()
 	if !first {
 		resetRegressedAlertPositions(saved.Positions, a.cursors)
 		for peer, c := range a.convos {
+			// Desktop posts once per unread conversation. An older unread
+			// message means the previous run already covered this conversation.
+			var covered, fresh bool
 			for _, m := range c.msgs {
-				if m.from == peer && afterAlertCheckpoint(m, saved.Positions, saved.Upto) && !c.deleted[m.from+"/"+m.id] && a.unreadMsgLocked(c, m) {
+				if m.from != peer || c.deleted[m.from+"/"+m.id] || !a.unreadMsgLocked(c, m) {
+					continue
+				}
+				if !afterAlertCheckpoint(m, saved.Positions, saved.Upto) {
+					covered = true
+				} else if a.cfg.Notify != nil {
 					alerts = append(alerts, Alert{Peer: peer, Name: a.nameLocked(peer), ID: m.id, Text: m.text, Time: m.time})
+				} else {
+					fresh = true
+				}
+			}
+			if a.cfg.Notify == nil {
+				a.notified[peer] = covered || fresh
+				if fresh && !covered {
+					ns = append(ns, notice{peer: peer})
 				}
 			}
 		}
 	}
 	a.mu.Unlock()
 	sort.Slice(alerts, func(i, j int) bool { return alerts[i].Time.Before(alerts[j].Time) })
-	ns := make([]notice, len(alerts))
 	for i := range alerts {
-		ns[i] = notice{peer: alerts[i].Peer, alert: &alerts[i]}
+		ns = append(ns, notice{peer: alerts[i].Peer, alert: &alerts[i]})
 	}
 	a.tell(context.Background(), ns)
 	a.saveAlerted()
