@@ -552,6 +552,7 @@ func (a *App) catchUpAlerts() {
 	var alerts []Alert
 	a.mu.Lock()
 	if !first {
+		resetRegressedAlertPositions(saved.Positions, a.cursors)
 		for peer, c := range a.convos {
 			for _, m := range c.msgs {
 				if m.from == peer && afterAlertCheckpoint(m, saved.Positions, saved.Upto) && !c.deleted[m.from+"/"+m.id] && a.unreadMsgLocked(c, m) {
@@ -568,6 +569,17 @@ func (a *App) catchUpAlerts() {
 	}
 	a.tell(context.Background(), ns)
 	a.saveAlerted()
+}
+
+// resetRegressedAlertPositions discards an alert horizon that is ahead of the
+// visible feed after an independent Sol backup restore. Replay unread entries
+// in that feed instead of silently suppressing a new message at a reused position.
+func resetRegressedAlertPositions(saved, current map[string]uint64) {
+	for feed, pos := range saved {
+		if pos > current[feed] {
+			delete(saved, feed)
+		}
+	}
 }
 
 func afterAlertCheckpoint(m *message, positions map[string]uint64, legacy time.Time) bool {

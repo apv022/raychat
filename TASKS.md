@@ -72,8 +72,10 @@ Beta 8 Pass 1, state at the commit that added `TestNotifyExactlyOnceAcrossSleepA
   an older timestamp alerts once on a clean restart (synthetic memsol regression).
   Legacy timestamp checkpoints migrate on first startup. Notification delivery and disk writes
   are not atomic: an abrupt kill before the checkpoint can repeat a delivered alert.
-- Next: exercise genuine Android Doze and restart on the physical phone; test what happens if
-  the on-device Sol feed database is restored independently of Raychat's data directory.
+- Next: exercise genuine Android Doze and restart on the physical phone; verify backup recovery on a real phone. A saved alert position ahead of the restored feed
+  now replays unread entries for that feed instead of suppressing reused positions (unit tested).
+  This can repeat an older unread alert; a restore that has already caught up to the old
+  position cannot be detected by this check.
 
 
 ## Physical phone notification smoke

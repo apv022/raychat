@@ -795,3 +795,15 @@ func TestNotifyOlderArrivalAfterRestart(t *testing.T) {
 		t.Fatalf("repeated alert at restart: %v", got)
 	}
 }
+
+func TestAlertCheckpointAfterFeedRestore(t *testing.T) {
+	saved := map[string]uint64{"restored": 90, "intact": 7}
+	resetRegressedAlertPositions(saved, map[string]uint64{"restored": 5, "intact": 9})
+	if !afterAlertCheckpoint(&message{feed: "restored", pos: 5}, saved, time.Time{}) {
+		t.Fatal("a reused position on a restored feed was suppressed")
+	}
+	if afterAlertCheckpoint(&message{feed: "intact", pos: 7}, saved, time.Time{}) ||
+		!afterAlertCheckpoint(&message{feed: "intact", pos: 8}, saved, time.Time{}) {
+		t.Fatal("unrelated feed's checkpoint changed")
+	}
+}
