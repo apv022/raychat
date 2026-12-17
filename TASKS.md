@@ -98,8 +98,9 @@ The read-only workflow_dispatch preflight verifies the published channel and
 runs source checks. Only a qualifying default-branch push can publish.
 Local make check and signed v0.3.0 asset verification passed. The GitHub
 preflight passed on the Sol 1513fe7 pin. Only publishing targets the release
-environment. Configure its existing identities as environment secrets.
-Required names: ANDROID_STORE_B64, ANDROID_STORE_PASS,
+environment. Verified its default-branch-only policy and no required
+reviewer per APV. Both jobs use the Android SDK's explicit sdkmanager
+path. Verified these environment secrets by name only: ANDROID_STORE_B64, ANDROID_STORE_PASS,
 ANDROID_STORE_ALIAS and CHANNEL_KEY_B64. Preserve existing identities.
 Confirm the Android upgrade on a physical device. No release cut here.
 Follow up the intermittent Firefox ui/apptest timeout waiting for renamed. Keep the browser test mandatory before signing.

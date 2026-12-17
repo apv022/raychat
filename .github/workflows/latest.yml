@@ -48,6 +48,8 @@ jobs:
           (cd sol && go run ./cmd/releasecheck raychat "${prior#v}" "$previous")
           git -C raychat diff --name-only "$prior" HEAD -- . ':!*.md' ':!docs/' ':!.github/' ':!scripts/' ':!design/' ':!*_test.go' ':!cmd/browsertest/' ':!cmd/raychat-dev/' ':!cmd/solcrypt-dev/' ':!android/test/' ':!testdata/' ':!extension/test/' ':!.gitignore' > changed
           if test -s changed; then echo "changed=true" >> "$GITHUB_OUTPUT"; fi
+      - name: Verify Android SDK setup without signing
+        run: '"${ANDROID_HOME:?}/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"'
       - name: Check source without release credentials
         working-directory: raychat
         run: make check
@@ -80,7 +82,7 @@ jobs:
           distribution: temurin
           java-version: '17'
       - name: Prepare Android SDK
-        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+        run: '"${ANDROID_HOME:?}/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"'
       - name: Check, package, sign, verify draft and publish
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
