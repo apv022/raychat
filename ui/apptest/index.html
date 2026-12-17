@@ -83,9 +83,15 @@ test('an unknown person shows a clear state, never a blank or another chat', asy
 });
 
 test('a person who was not there yet opens by itself once Sol lists them', async () => {
-  await openApp(ids.Eve);
-  await until('missing', () => q('#missing-title'));
-  await ctl('pair?who=Eve');
+  // Pair after the first directory read, before the people stream subscribes.
+  await ctl('hold-events');
+  try {
+    await openApp(ids.Eve);
+    await until('missing', () => q('#missing-title'));
+    await ctl('pair?who=Eve');
+  } finally {
+    await ctl('resume-events');
+  }
   await until('eve chat', () => who() === 'Eve');
   await until('eve not ready', () => q('#notes .banner')?.textContent.includes('Waiting for a Raychat key'));
 });

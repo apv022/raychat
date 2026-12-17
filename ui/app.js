@@ -1,7 +1,7 @@
 // Raychat UI. It only calls actions (sol.call); the backend holds the keys and decrypts. Every
 // value that came from data reaches the DOM through html`` (escaped). Decrypted messages are
 // never written to localStorage or any other browser storage: they live in this page only.
-import { call, events, html, render } from '/sol.js';
+import { call, html, render } from '/sol.js';
 import { toast, contextMenu, showMenu } from '/kit/kit.js';
 import { layout, listTime, clock, snippet, sendsOnKey, split, matches, labels, chatLine, presence, isChat } from '/lib.js';
 
@@ -354,9 +354,14 @@ async function refreshList() {
 let pending = 0;
 function changed() {
   clearTimeout(pending);
-  pending = setTimeout(() => { refreshList(); if (state.cur) loadHistory(); }, 60);
+  // The chat header uses the directory snapshot for names and avatars.
+  pending = setTimeout(async () => { await refreshList(); if (state.cur) await loadHistory(); }, 60);
 }
-events({ people: true }, (ev) => { if (ev.type !== 'theme') changed(); });
+// The SDK events helper does not expose open. Reconcile after each connection
+// so pairing and profile changes between the initial read and subscription
+// (or while disconnected) cannot leave the conversation stale.
+const stream = new EventSource('/_sol/v1/events?people=1');
+for (const type of ['open', 'entry', 'feed', 'person']) stream.addEventListener(type, changed);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && state.hist?.unread) loadHistory(); });
 
 // A link to Raychat is <app URL>#<person id> (Sol's person page "Message"): a fresh load and a

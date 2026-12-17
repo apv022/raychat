@@ -108,3 +108,16 @@ path. Verified these environment secrets by name only: ANDROID_STORE_B64, ANDROI
 ANDROID_STORE_ALIAS and CHANNEL_KEY_B64. Preserve existing identities.
 Confirm the Android upgrade on a physical device. No release cut here.
 Follow up the intermittent Firefox ui/apptest timeout waiting for renamed. Keep the browser test mandatory before signing.
+
+## Pairing and reconnect regression
+
+- Raychat now refreshes names and shares public keys after a missed person event.
+  The web UI refreshes on stream open and waits for the directory before rendering
+  the chat header. Firefox covers pairing between initial lookup and subscription.
+- Synthetic memsol checks cover pairing while disconnected, encrypted feed catch-up,
+  one Notify callback, and removing a device or contact from the sender's directory
+  while old keys remain cached. The directory test simulates removal only.
+- Still open on isolated real Sol nodes with approved test identities: authenticated
+  pairing, anchor-only delivery with sender offline, revocation and OS alerts.
+  Check cold and warm Android peer intents and sleep/restart on a physical phone.
+  Voice has no action or encrypted op in the current contract.

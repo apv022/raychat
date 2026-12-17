@@ -360,6 +360,10 @@ func (a *App) follow(ctx context.Context, ev <-chan sol.Event) {
 			var err error
 			// Subscribe before the sync so nothing slips between them.
 			if ev, err = a.api.Events(ctx, sol.EventOptions{People: true}); err == nil {
+				// A person event may have been missed along with entries.
+				// Refresh names before notifying and share with newly paired peers.
+				a.loadNames(ctx)
+				a.shareKeys(ctx)
 				if err = a.sync(ctx); err == nil {
 					break
 				}

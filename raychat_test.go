@@ -807,3 +807,97 @@ func TestAlertCheckpointAfterFeedRestore(t *testing.T) {
 		t.Fatal("unrelated feed's checkpoint changed")
 	}
 }
+
+// Pairing while the events stream is down leaves no person event to trigger
+// sharing. The other side must still be able to send without a manual restart.
+func TestPairDuringDisconnect(t *testing.T) {
+	net := memsol.New()
+	a, b := net.AddPerson("Alice"), net.AddPerson("Bob")
+	fl := &flaky{API: a.Client(AppID)}
+	rec := &alerts{}
+	app := New(fl, rec.cfg(t.TempDir(), t))
+	app.resubscribeWait = 10 * time.Millisecond
+	if err := app.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(app.Stop)
+	fl.sleep()
+	net.Pair(a, b)
+	bob := start(t, b.Devices[0], b, "")
+	fl.wake()
+	eventually(t, "key shared with new contact", func() bool {
+		return bob.history("Alice").Ready
+	})
+
+	fl.sleep()
+	const body = "synthetic offline delivery"
+	bob.must("raychat.send", map[string]any{"to": a.ID, "text": body})
+	raw := rawBodies(t, bob.c, sol.Address(b.ID, AppID, "dm."+a.ID))
+	if len(raw) == 0 || bytes.Contains(raw, []byte(body)) {
+		t.Fatal("expected ciphertext in DM feed")
+	}
+	fl.wake()
+	eventually(t, "incoming alert", func() bool { return len(rec.texts()) > 0 })
+	app.Stop()
+	if !slices.Equal(rec.texts(), []string{body}) {
+		t.Fatal("expected exactly one matching alert")
+	}
+}
+
+// memsol has no unpair operation. Change only the sender's directory view,
+// leaving the old keys and readable replicas in place.
+type revocationView struct {
+	sol.API
+	mu            sync.Mutex
+	removedDevice string
+	unpaired      bool
+}
+
+func (v *revocationView) People(ctx context.Context) ([]sol.Contact, error) {
+	people, err := v.API.People(ctx)
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.unpaired {
+		return nil, err
+	}
+	for i, p := range people {
+		people[i].Devices = slices.DeleteFunc(slices.Clone(p.Devices), func(d sol.Device) bool { return d.ID == v.removedDevice })
+	}
+	return people, err
+}
+
+func TestSendAfterRevocation(t *testing.T) {
+	_, a, b := pair(t)
+	old := b.AddDevice("old", false)
+	removed := start(t, old, b, "")
+	current := start(t, b.Devices[0], b, "")
+	view := &revocationView{API: a.Client(AppID)}
+	app := New(view, Config{})
+	if err := app.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(app.Stop)
+	alice := &node{t: t, p: a, d: a.Devices[0], c: a.Client(AppID), app: app}
+	send := func(body string) string {
+		_, code := alice.call("raychat.send", map[string]any{"to": b.ID, "text": body})
+		return code
+	}
+	if send("before") != "" || len(removed.history(a.ID).Messages) != 1 {
+		t.Fatal("original device did not decrypt")
+	}
+	view.mu.Lock()
+	view.removedDevice = old.ID
+	view.mu.Unlock()
+	if send("after") != "" || len(current.history(a.ID).Messages) != 2 {
+		t.Fatal("remaining device lost access")
+	}
+	if h := removed.history(a.ID); len(h.Messages) != 1 || h.Unreadable != 1 {
+		t.Fatal("removed device should only decrypt original message")
+	}
+	view.mu.Lock()
+	view.unpaired = true
+	view.mu.Unlock()
+	if send("blocked") != "forbidden" || len(current.history(a.ID).Messages) != 2 {
+		t.Fatal("send after unpair was not blocked")
+	}
+}

@@ -28,12 +28,13 @@ import (
 // Alice talks with Bob (ready, a short conversation); Carol is paired but has not opened
 // Raychat; Dave is a stranger; Eve is one until /__ctl/pair.
 type appServer struct {
-	net    *memsol.Network
-	people map[string]*memsol.Person
-	mu     sync.Mutex
-	pics   map[string]string
-	app    *raychat.App
-	apps   map[string]*raychat.App
+	net        *memsol.Network
+	people     map[string]*memsol.Person
+	mu         sync.Mutex
+	pics       map[string]string
+	holdEvents chan struct{}
+	app        *raychat.App
+	apps       map[string]*raychat.App
 }
 
 func newAppServer(ctx context.Context, results chan<- string) (http.Handler, func(), error) {
@@ -100,6 +101,18 @@ func newAppServer(ctx context.Context, results chan<- string) (http.Handler, fun
 		case r.URL.Path == "/sol.js":
 			http.ServeFileFS(w, r, js.FS, "sol.js")
 		case strings.HasPrefix(r.URL.Path, "/_sol/v1/"):
+			if r.URL.Path == "/_sol/v1/events" && r.URL.Query().Get("people") == "1" {
+				s.mu.Lock()
+				hold := s.holdEvents
+				s.mu.Unlock()
+				if hold != nil {
+					select {
+					case <-hold:
+					case <-r.Context().Done():
+						return
+					}
+				}
+			}
 			r.Header.Set("Authorization", "Bearer "+tok)
 			bridge.ServeHTTP(w, r)
 		default:
@@ -146,6 +159,21 @@ func (s *appServer) ctl(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	p := s.people[q.Get("who")]
 	switch strings.TrimPrefix(r.URL.Path, "/__ctl/") {
+	case "hold-events":
+		s.mu.Lock()
+		if s.holdEvents == nil {
+			s.holdEvents = make(chan struct{})
+		}
+		s.mu.Unlock()
+		return
+	case "resume-events":
+		s.mu.Lock()
+		if s.holdEvents != nil {
+			close(s.holdEvents)
+			s.holdEvents = nil
+		}
+		s.mu.Unlock()
+		return
 	case "ids":
 		ids := map[string]string{}
 		for name, p := range s.people {
