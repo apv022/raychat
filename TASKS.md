@@ -88,7 +88,7 @@ The chat directory change has only been tested in a desktop browser: check it on
 
 APV confirmed the updated username and real profile icon. Preserve both. The new ensō replaces the launcher and app artwork. Local make check, 6 app and 15 browser helper cases passed. APK certificate and application ID match beta 3. Android 14 emulator upgraded in place and launched. Phone handoff and notifications across sleep and reconnect remain physical checks.
 
-v0.3.0 066b86c published as Latest. All 13 assets downloaded and verified against the signed release. Next-push workflow pinned to Sol d257ae9 passed actionlint. Hosted promotion unverified and blocked pending ANDROID_STORE_B64, ANDROID_STORE_PASS, ANDROID_STORE_ALIAS and CHANNEL_KEY_B64.
+v0.3.0 066b86c published as Latest. All 13 assets downloaded and verified against the signed release.
 
 Downloaded Linux package installed on a disposable Sol db3a095. Restart, app registration and sol open raychat returned the Raychat HTML page. No physical handoff claim.
 
@@ -96,8 +96,10 @@ Downloaded Linux package installed on a disposable Sol db3a095. Restart, app reg
 
 The read-only workflow_dispatch preflight verifies the published channel and
 runs source checks. Only a qualifying default-branch push can publish.
-Local make check and signed v0.3.0 asset verification passed. Repository
-Actions secrets still missing: ANDROID_STORE_B64, ANDROID_STORE_PASS,
+Local make check and signed v0.3.0 asset verification passed. The GitHub
+preflight passed on the Sol 1513fe7 pin. Only publishing targets the release
+environment. Configure its existing identities as environment secrets.
+Required names: ANDROID_STORE_B64, ANDROID_STORE_PASS,
 ANDROID_STORE_ALIAS and CHANNEL_KEY_B64. Preserve existing identities.
 Confirm the Android upgrade on a physical device. No release cut here.
 Follow up the intermittent Firefox ui/apptest timeout waiting for renamed. Keep the browser test mandatory before signing.

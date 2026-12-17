@@ -52,6 +52,7 @@ jobs:
         working-directory: raychat
         run: make check
   release:
+    environment: release
     needs: preflight
     permissions:
       contents: write
