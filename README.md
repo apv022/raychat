@@ -17,6 +17,26 @@ How it works, what Sol can and cannot see, and what is not built yet:
 
 ## Install
 
+### First install on Linux
+
+Start Sol first. Run as the user who owns that node on x86_64 or aarch64.
+Have `sol`, curl, Python 3.8+ and OpenSSL 3.5+ with ML-DSA-87 on PATH.
+Open the app with `sol open raychat` after installation.
+
+```sh
+curl -qfsSL --proto '=https' https://raw.githubusercontent.com/apv022/raychat/refs/heads/main/install.sh | sh
+```
+
+This trusts the script on the default branch. You can download and inspect
+it first. It checks the stable GitHub release against Sol's pinned publisher
+key and verifies the complete platform app bundle before calling
+`sol app install` on the local Unix socket. Set `SOL_DIR` to select a local
+profile. Avoid concurrent installs. Existing registrations are left unchanged.
+Use `sol update --app raychat --check` and then `sol update --app raychat`
+for later updates. No dependencies are installed.
+
+### Other install options
+
 ```sh
 make package                  # build/raychat-app
 sol app install build/raychat-app

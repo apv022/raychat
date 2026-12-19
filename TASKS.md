@@ -1,5 +1,11 @@
 # TASKS.md
 
+## First install from a Linux shell
+
+- [x] Verify the official stable Sol app record against the Home publisher pin with OpenSSL ML-DSA-87 and accept only the matching Linux bundle and manifest. Skip an existing installation.
+- [x] Run `sh scripts/test-install.sh` with Sol on PATH and network access. Disposable Linux amd64 daemon tested against v0.3.4 with corrupted signature and archive, first install, restart, rerun and retained state and browser helper fixtures.
+- [ ] Verify on native Linux arm64 hardware.
+
 ## Beta release integration
 
 Pin Sol beta 9 source a2e4901d75b1. Validate with GOWORK=off against the published Sol source. Physical upgrade, phone handoff and device-only checks remain open. Preserve previous installers and data.
