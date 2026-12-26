@@ -1,0 +1,14 @@
+{
+  "id": "raychat",
+  "name": "Raychat",
+  "description": "End-to-end encrypted messages with your Sol contacts, peer to peer.",
+  "scopes": ["feeds", "people", "inbox"],
+  "updates": {
+    "method": "github-channel",
+    "format": "apk",
+    "repository": "apv022/raychat",
+    "publisher": "bja6x4jgzws63iiuez76niakqnlhqcryyhtb5vbtxkbrw2r3k3tq",
+    "package": "app.raychat",
+    "cert": "4f2d2d0bbb2df01e7ee047f0c4cb69c0a55ba270fe08995c3192878fcf6370ea"
+  }
+}

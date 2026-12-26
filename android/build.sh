@@ -57,6 +57,10 @@ done
 "$bt/aapt2" compile --dir res -o "$OUT/res.zip"
 "$bt/aapt2" link -o "$OUT/unsigned.apk" -I "$jar" --manifest AndroidManifest.xml --java "$OUT/gen" \
   --min-sdk-version $MIN_SDK --target-sdk-version $TARGET_SDK --version-name "$VERSION_NAME" --version-code "$VERSION_CODE" "$OUT/res.zip"
+# Only official release builds request trust in the production channel.
+channel=false
+if [ -n "$RELEASE" ]; then channel=true; fi
+printf 'package app.raychat; final class BuildConfig { static final boolean CHANNEL = %s; }\n' "$channel" >"$OUT/gen/BuildConfig.java"
 javac -Xlint:all -Xlint:-options -Xlint:-deprecation -source 11 -target 11 -classpath "$jar" -d "$OUT/classes" $(find src "$OUT/gen" -name '*.java')
 "$bt/d8" --lib "$jar" --min-api $MIN_SDK --release --output "$OUT/dex" $(find "$OUT/classes" -name '*.class')
 
@@ -71,5 +75,12 @@ else
     --out "$APK" "$OUT/aligned.apk"
 fi
 "$bt/apksigner" verify "$APK"
+if [ -n "$RELEASE" ]; then
+  cert=$("$bt/apksigner" verify --print-certs "$APK" | awk '/certificate SHA-256 digest:/ { print $NF }')
+  [[ $cert =~ ^[0-9a-f]{64}$ ]] && grep -Fq "\"cert\": \"$cert\"" res/raw/sol_connect.json || {
+    echo "APK signer does not match the declared Sol update identity" >&2
+    exit 1
+  }
+fi
 rm -f "$OUT/unsigned.apk" "$OUT/aligned.apk" "$OUT/res.zip" "$APK.idsig"
 echo "built $APK ($(du -h "$APK" | cut -f1))"

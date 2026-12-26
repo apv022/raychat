@@ -53,4 +53,6 @@ for file in "$state" "$helper" "$HOME/.local/bin/solcrypt-native"; do
     test "$(cat "$file")" = keep
 done
 sol apps --json | python3 -I -c 'import json,sys;sys.exit(not any(a["id"]==sys.argv[1] and a["running"] for a in json.load(sys.stdin)))' "$app"
+sol update --apps --check >"$HOME/updates"
+grep -E "^raychat [0-9.]+: (up to date|available [0-9.]+)$" "$HOME/updates"
 echo "$app running after restart, state and helper preserved"

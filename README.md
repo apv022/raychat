@@ -17,23 +17,36 @@ How it works, what Sol can and cannot see, and what is not built yet:
 
 ## Install
 
-### First install on Linux
+### First signed install on Linux or macOS
 
-Start Sol first. Run as the user who owns that node on x86_64 or aarch64.
-Have `sol`, curl, Python 3.8+ and OpenSSL 3.5+ with ML-DSA-87 on PATH.
-Open the app with `sol open raychat` after installation.
+Start Sol 0.3.39 or later as the local owner. Independently confirm Raychat's
+publisher fingerprint before installing. For releases with the GitHub update
+declaration (after 0.3.5), install once with
 
 ```sh
-curl -qfsSL --proto '=https' https://raw.githubusercontent.com/apv022/raychat/refs/heads/main/install.sh | sh
+sol app bootstrap raychat apv022/raychat bja6x4jgzws63iiuez76niakqnlhqcryyhtb5vbtxkbrw2r3k3tq
+sol open raychat
 ```
 
-This trusts the script on the default branch. You can download and inspect
-it first. It checks the stable GitHub release against Sol's pinned publisher
-key and verifies the complete platform app bundle before calling
-`sol app install` on the local Unix socket. Set `SOL_DIR` to select a local
-profile. Avoid concurrent installs. Existing registrations are left unchanged.
-Use `sol update --app raychat --check` and then `sol update --app raychat`
-for later updates. No dependencies are installed.
+Sol verifies the signed record, exact repository, publisher and platform
+bundle. To check and apply later updates use `sol update --apps --check` and
+`sol update --apps`, or target Raychat with `sol update --app raychat`.
+To revoke approval, run `sol app revoke-updates raychat INSTALLED_VERSION`.
+A manual directory install or a local development build does not grant update
+trust. For a previously verified official unbound install, explicitly approve
+the existing version after checking its source and publisher.
+
+```sh
+sol app trust-updates raychat INSTALLED_VERSION apv022/raychat bja6x4jgzws63iiuez76niakqnlhqcryyhtb5vbtxkbrw2r3k3tq
+```
+
+The Linux compatibility installer `sh install.sh` supports x86_64 and aarch64.
+Review the script before using it. It requires curl, Python 3.8+, OpenSSL 3.5+
+with ML-DSA-87 and Sol 0.3.39+. It checks the signed stable bundle, then pins
+that exact digest for bootstrap. For pre-declaration releases through 0.3.5
+it registers the verified directory and approves the original publisher once.
+Rerunning leaves existing registrations and revocations alone. Use `SOL_DIR`
+to select the local profile. Avoid concurrent installs.
 
 ### Other install options
 
@@ -49,7 +62,7 @@ it at its own app address (`http://raychat.localhost:<port>/`, the same one Sol 
 
 ```sh
 ./raychat web      # registers it with Sol if needed, then runs `sol open raychat`
-./raychat install  # only register or update it
+./raychat install  # register a local build without granting update trust
 ```
 
 `raychat web` starts no server of its own, so there is never a second URL or listener, and no
@@ -59,6 +72,14 @@ Both people need Raychat installed and opened once (that publishes their device 
 the other side shows "Hasn't opened Raychat yet".
 
 ## Android
+
+For official releases, use the signed `app.raychat` APK and Sol Mobile
+0.3.39+. On **Connect to Sol**, review the publisher above, repository
+`apv022/raychat` and signing certificate in Sol. The approved scopes remain
+feeds, people and inbox. Android still confirms installation. Existing
+connections continue using their grants until an explicit reconnect.
+Debug builds omit the official update declaration.
+
 
 ```sh
 android/build.sh                       # android/build/raychat.apk (needs Sol's Android toolchain)

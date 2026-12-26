@@ -1,5 +1,11 @@
 # TASKS.md
 
+## Sol 0.3.39 update binding
+
+- [x] Declare the original publisher and GitHub repository in the desktop bundle and signed APK CONNECT manifest. Preserve the real package, original signing certificate and separate scope lists. Keep debug builds unbound.
+- [x] Exercise the SDK bootstrap, restart, update check and revocation against an isolated signed fixture. Verify the public 0.3.5 compatibility install separately. Check wrong Android signer, package, changed source, and retained registration via `sh scripts/test-connect.sh`.
+- [ ] After the next signed release, compare the published payloads with the source, verify bootstrap from Latest and update from an existing 0.3.5 installation. On a disposable phone, confirm the normal Android upgrade prompt, existing encrypted history and notification handoff, then check CONNECT approval and denial on Sol Mobile 0.3.39+. The local signing drill uses temporary keys and cannot substitute for these checks.
+
 ## First install from a Linux shell
 
 - [x] Verify the official stable Sol app record against the Home publisher pin with OpenSSL ML-DSA-87 and accept only the matching Linux bundle and manifest. Skip an existing installation.
@@ -8,7 +14,7 @@
 
 ## Beta release integration
 
-Pin Sol beta 9 source a2e4901d75b1. Validate with GOWORK=off against the published Sol source. Physical upgrade, phone handoff and device-only checks remain open. Preserve previous installers and data.
+Sol 0.3.39 supersedes the beta 9 SDK pin. Validate with GOWORK=off against the published Sol source. Physical upgrade, phone handoff and device-only checks remain open. Preserve previous installers and data.
 
 Beta 9 external UI forwards the kit’s theme-only subscription with a snapshot on connect. No new permissions. Verify Android scheme changes alongside the peer handoff.
 

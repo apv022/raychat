@@ -25,6 +25,13 @@ import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import org.json.JSONException;
+import org.json.JSONObject;
+
 /**
  * Raychat for Android. Three states: not connected to Sol (a native screen with Connect), starting
  * or stopped (a native screen with what happened), and running (the Raychat UI in a WebView,
@@ -118,14 +125,20 @@ public class MainActivity extends Activity implements Backend.Listener {
      * a token and a loopback "api" of its own, and see who we talk to.
      */
     private void connect() {
-        Intent i = new Intent("app.sol.action.CONNECT")
-                .setPackage(SOL_PACKAGE)
-                .putExtra("app_id", "raychat")
-                .putExtra("name", "Raychat")
-                .putExtra("description", "End-to-end encrypted messages with your Sol contacts, peer to peer.")
-                .putExtra("scopes", new String[]{"feeds", "people", "inbox"});
-        try {
+        try (InputStream input = getResources().openRawResource(R.raw.sol_connect)) {
+            ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+            byte[] bytes = new byte[1024];
+            for (int n; (n = input.read(bytes)) != -1;) buffer.write(bytes, 0, n);
+            JSONObject manifest = new JSONObject(new String(buffer.toByteArray(), StandardCharsets.UTF_8));
+            manifest.put("version", getPackageManager().getPackageInfo(getPackageName(), 0).versionName);
+            if (!BuildConfig.CHANNEL) manifest.remove("updates");
+            Intent i = new Intent("app.sol.action.CONNECT")
+                    .setPackage(SOL_PACKAGE)
+                    .putExtra("app_id", "raychat")
+                    .putExtra("manifest", manifest.toString());
             startActivityForResult(i, CONNECT);
+        } catch (IOException | JSONException | PackageManager.NameNotFoundException e) {
+            screen("Raychat could not read its Sol registration. Check the installed build.", null, null, null, null);
         } catch (ActivityNotFoundException e) {
             screen("Sol is not installed on this phone. Install Sol, set it up, then connect.", "Connect to Sol", new Runnable() {
                 public void run() { connect(); }

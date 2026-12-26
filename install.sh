@@ -127,7 +127,16 @@ with tempfile.TemporaryDirectory() as tmp:
     require(header[:6] == b"\x7fELF\x02\x01" and int.from_bytes(header[18:20], "little") == machine, "Wrong Linux executable")
     (dest/app).chmod(0o700)
     fresh()
-    subprocess.run(["sol","app","install",dest,"--dir",node], check=True)
+    source = dict(method="github-channel", format="sol-app", repository="apv022/raychat", publisher=pin)
+    if "updates" in manifest:
+        require(manifest["updates"] == source, "Unexpected update source")
+        # Bind approval to the exact bytes verified above, even if Latest changes.
+        subprocess.run(["sol","app","bootstrap",app,source["repository"],pin,digest.hex(),"--dir",node], check=True)
+    else:
+        # Only the signed releases predating the declaration use manual registration.
+        require(tuple(map(int, tag[1:].split("."))) <= (0,3,5), "Missing update declaration")
+        subprocess.run(["sol","app","install",dest,"--dir",node], check=True)
+        subprocess.run(["sol","app","trust-updates",app,tag[1:],source["repository"],pin,"--dir",node], check=True)
 PY
 }
 install_app

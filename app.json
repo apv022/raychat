@@ -5,6 +5,12 @@
   "description": "End-to-end encrypted messages with your Sol contacts, peer to peer.",
   "exec": "raychat",
   "ui": "/",
+  "updates": {
+    "method": "github-channel",
+    "format": "sol-app",
+    "repository": "apv022/raychat",
+    "publisher": "bja6x4jgzws63iiuez76niakqnlhqcryyhtb5vbtxkbrw2r3k3tq"
+  },
   "icon": "icon.svg",
   "scopes": ["feeds", "people", "inbox", "actions"],
   "runs_on": ["any"],
