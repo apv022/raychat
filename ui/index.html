@@ -31,6 +31,8 @@
       <header class="toolbar glass chat-head">
         <button id="back" class="plain" type="button" aria-label="Back to conversations"><sol-icon name="back"></sol-icon></button>
         <div id="who" class="who grow"></div>
+        <button id="call-voice" class="ghost icon-btn" type="button" aria-label="Voice call"><sol-icon name="rc-call"></sol-icon></button>
+        <button id="call-video" class="ghost icon-btn" type="button" aria-label="Video call"><sol-icon name="video"></sol-icon></button>
         <button id="more" class="ghost icon-btn" type="button" aria-label="More"><sol-icon name="more"></sol-icon></button>
       </header>
       <div id="scroll" class="scroll">
@@ -39,15 +41,30 @@
       </div>
       <form id="compose" class="compose glass" autocomplete="off">
         <div id="ctx" class="ctx" hidden></div>
-        <div class="row">
+        <div id="tray" class="tray" aria-label="Files to send" hidden></div>
+        <div id="voice" class="vbar" aria-label="Voice message" hidden></div>
+        <div id="row" class="row">
+          <button id="attach" class="plain icon-btn" type="button" aria-label="Attach files"><sol-icon name="rc-attach"></sol-icon></button>
+          <input id="file" type="file" multiple hidden>
           <textarea id="text" rows="1" placeholder="Message" aria-label="Message" enterkeyhint="send"></textarea>
-          <button id="send" class="primary icon-btn" type="submit" aria-label="Send"><sol-icon name="send"></sol-icon></button>
+          <button id="mic" class="plain icon-btn" type="button" aria-label="Record a voice message"><sol-icon name="rc-mic"></sol-icon></button>
+          <button id="send" class="primary icon-btn" type="submit" aria-label="Send" hidden><sol-icon name="send"></sol-icon></button>
         </div>
       </form>
+      <div class="drop-hint" aria-hidden="true"><sol-icon name="upload"></sol-icon> Drop to attach</div>
     </section>
   </main>
 </div>
+<div id="callview" class="callview" data-phase="idle" role="dialog" aria-modal="true" aria-label="Call" hidden>
+  <video id="call-remote" class="call-remote" autoplay playsinline muted></video>
+  <audio id="call-audio" autoplay></audio>
+  <div id="call-info" class="call-info"></div>
+  <video id="call-local" class="call-local" autoplay playsinline muted></video>
+  <div id="call-note" class="call-note" role="status"></div>
+  <div id="call-ctl" class="call-ctl"></div>
+</div>
 <sol-dialog id="keys" heading="Encryption keys"><div id="keys-body"></div></sol-dialog>
+<sol-dialog id="picture" heading="Picture"><div id="picture-body"></div></sol-dialog>
 <script type="module" src="/app.js"></script>
 </body>
 </html>

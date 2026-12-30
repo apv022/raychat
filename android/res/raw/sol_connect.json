@@ -2,7 +2,7 @@
   "id": "raychat",
   "name": "Raychat",
   "description": "End-to-end encrypted messages with your Sol contacts, peer to peer.",
-  "scopes": ["feeds", "people", "inbox"],
+  "scopes": ["feeds", "blobs", "people", "dial", "inbox"],
   "updates": {
     "method": "github-channel",
     "format": "apk",

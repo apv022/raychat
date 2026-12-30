@@ -3,6 +3,7 @@ package raychat
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -67,6 +68,34 @@ func TestExternalBridge(t *testing.T) {
 	}
 	if h := bob.history("Alice"); len(h.Messages) != 1 || h.Messages[0].Text != "from android" {
 		t.Fatalf("bob: %+v", h)
+	}
+
+	// What the APK does with a file shared from another app: PUT /upload with the cookie and
+	// its own Origin, send by upload id, then Save/Open with downloads it the same way.
+	if code, _ := do("PUT", "/upload?name=shared.txt&type=text/plain", "shared bytes", true, nil); code != 403 {
+		t.Fatalf("upload without Origin: %d", code)
+	}
+	code, body := do("PUT", "/upload?name=shared.txt&type=text%2Fplain", "shared bytes", true, map[string]string{"Origin": base})
+	if code != 200 || !strings.Contains(body, `"upload":`) {
+		t.Fatalf("upload: %d %s", code, body)
+	}
+	var up struct{ Upload string }
+	if err := json.Unmarshal([]byte(body), &up); err != nil {
+		t.Fatal(err)
+	}
+	if code, body := do("POST", "/_sol/v1/actions/call", `{"action":"raychat.send","args":{"to":"Bob","upload":"`+up.Upload+`"}}`, true, origin); code != 200 {
+		t.Fatalf("send shared: %d %s", code, body)
+	}
+	h := bob.history("Alice")
+	if f := lastFile(t, h); f.Name != "shared.txt" || f.Size != int64(len("shared bytes")) {
+		t.Fatalf("bob's file: %+v", f)
+	}
+	mine := alice.history("Bob")
+	if code, body := do("GET", lastFile(t, mine).URL+"?dl=1", "", true, nil); code != 200 || body != "shared bytes" {
+		t.Fatalf("save on android: %d %q", code, body)
+	}
+	if code, _ := do("GET", lastFile(t, mine).URL+"?dl=1", "", false, nil); code != 403 {
+		t.Fatalf("download without cookie: %d", code)
 	}
 
 	// Events are passed through.

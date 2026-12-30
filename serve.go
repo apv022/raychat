@@ -27,6 +27,9 @@ func (a *App) buildHandler() http.Handler {
 	}
 	mux.Handle("POST /_sol/actions/", act)
 	mux.HandleFunc("GET /avatar/{hash}", a.serveAvatar)
+	mux.HandleFunc("PUT /upload", a.serveUpload)
+	mux.HandleFunc("GET /file/{peer}/{from}/{id}", a.serveFile)
+	mux.HandleFunc("GET /call/{id}", a.serveCallStream)
 	mux.Handle("GET /kit/", http.StripPrefix("/kit/", http.FileServerFS(kit.FS)))
 	mux.HandleFunc("GET /sol.js", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")

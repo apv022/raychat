@@ -22,8 +22,8 @@ import java.util.Map;
  * The Raychat binary (lib/&lt;abi&gt;/libraychat.so, the same Go program Sol runs on desktop) in
  * external mode: started with Sol's loopback API address and this app's token, it keeps the
  * device key in files/data, serves the UI on a free loopback port (its "RAYCHAT_LISTEN" line),
- * and reports new messages ("RAYCHAT_NOTIFY") and read conversations ("RAYCHAT_READ") on stdout,
- * which become notifications. One process per app process; RaychatService keeps it running.
+ * and reports new messages and calls ("RAYCHAT_NOTIFY") and read conversations ("RAYCHAT_READ")
+ * on stdout, which become notifications. One process per app process; RaychatService keeps it running.
  *
  * Secrets: the token and the per-run UI secret reach the child through its environment, never
  * argv (other users of /proc see argv) or logs; the child unsets them at once. Stdout carries
@@ -95,6 +95,12 @@ final class Backend {
         }
     }
 
+    /** The running backend's {url, secret}, or null: for the call notification's Decline button. */
+    static synchronized String[] endpoint() {
+        Backend b = running;
+        return b == null || b.url == null ? null : new String[]{b.url, b.secret};
+    }
+
     /** Adds l and tells it the current state at once (on the main thread). */
     static synchronized void addListener(final Listener l) {
         if (!listeners.contains(l)) listeners.add(l);
@@ -131,7 +137,14 @@ final class Backend {
         } else if (line.startsWith("RAYCHAT_NOTIFY ")) {
             try {
                 JSONObject o = new JSONObject(line.substring("RAYCHAT_NOTIFY ".length()));
-                Notifier.message(app, o.getString("peer"), o.optString("name", "Someone"), o.getString("text"));
+                String kind = o.optString("kind", ""), peer = o.getString("peer"), name = o.optString("name", "Someone");
+                if (kind.equals("call")) {
+                    Notifier.call(app, o.getString("id"), peer, name, o.optBoolean("video"), o.optBoolean("can_answer"));
+                } else if (kind.equals("call_gone")) {
+                    Notifier.callGone(app, o.getString("id"), peer, name, o.optBoolean("video"), o.optBoolean("missed"));
+                } else if (kind.isEmpty()) {
+                    Notifier.message(app, peer, name, o.getString("text"));
+                }
             } catch (JSONException e) {
                 Log.w("raychat", "bad notify line"); // never the line itself: it holds message text
             }

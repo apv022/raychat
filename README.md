@@ -82,8 +82,8 @@ the other side shows "Hasn't opened Raychat yet".
 
 For official releases, use the signed `app.raychat` APK and Sol Mobile
 0.3.39+. On **Connect to Sol**, review the publisher above, repository
-`apv022/raychat` and signing certificate in Sol. The approved scopes remain
-feeds, people and inbox. Android still confirms installation. Existing
+`apv022/raychat` and signing certificate in Sol. The requested scopes are
+feeds, blobs, people, dial and inbox. Android still confirms installation. Existing
 connections continue using their grants until an explicit reconnect.
 Debug builds omit the official update declaration.
 

@@ -55,10 +55,21 @@ func (a *App) ExternalHandler(addr, secret string) http.Handler {
 				r.Header.Del(k)
 			}
 		}
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
+		// The cookie admits only the APK's own WebView: what reaches the UI handler (uploads,
+		// files) is the person's own, as Sol-Self is behind Sol's own proxy.
+		r.Header.Set("Sol-Person", a.me)
+		r.Header.Set("Sol-Device", a.dev)
+		r.Header.Set("Sol-Self", "1")
+		if !strings.HasPrefix(r.URL.Path, "/file/") {
+			w.Header().Set("Content-Security-Policy", externalCSP)
+		}
 		mux.ServeHTTP(w, r)
 	})
 }
+
+// externalCSP is the WebView's policy in external mode, the same as Sol's host policy for app
+// origins: decrypted images and audio play from blob: and same-origin URLs, nothing else loads.
+const externalCSP = "default-src 'self'; img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self' data:; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
 
 // bridgeCall runs one of this app's actions in process, as the person's own device, exactly as
 // the daemon would call it.
