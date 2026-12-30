@@ -15,6 +15,13 @@ no account: if you are paired with someone in Sol, you can write to them.
 How it works, what Sol can and cannot see, and what is not built yet:
 [design/DESIGN.md](design/DESIGN.md).
 
+**Release [0.3.6](https://github.com/apv022/raychat/releases/tag/v0.3.6).** Select a paired contact, send a message and open the same conversation on a narrow screen. The demo uses two in-memory Sol identities. Restarting it clears the chat.
+
+<p align="center">
+<a href="docs/tour/raychat-desktop.webp"><img src="docs/tour/raychat-desktop.webp" alt="Alice and Bob plan a climbing session" width="75%"></a>
+<a href="docs/tour/raychat-mobile.webp"><img src="docs/tour/raychat-mobile.webp" alt="The conversation at phone width" width="21%"></a>
+</p>
+
 ## Install
 
 ### First signed install on Linux or macOS
