@@ -2,7 +2,9 @@ package raychat
 
 import (
 	"encoding/json"
+	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -14,12 +16,14 @@ import (
 // op is the plaintext inside an envelope (design/DESIGN.md "Ops"). A message's id is the id of
 // the envelope that carried its "msg" op; the other ops name a message by that id.
 type op struct {
-	T     string `json:"t"`               // msg, edit, del, read
-	Text  string `json:"text,omitempty"`  // msg, edit
-	Reply string `json:"reply,omitempty"` // msg: the message it answers
-	ID    string `json:"id,omitempty"`    // edit, del: the message
-	Upto  string `json:"upto,omitempty"`  // read: the newest message of the other person read
-	At    string `json:"at,omitempty"`    // read: that message's time (RFC 3339), to order by
+	T     string   `json:"t"`               // msg, edit, del, read
+	Text  string   `json:"text,omitempty"`  // msg, edit
+	Reply string   `json:"reply,omitempty"` // msg: the message it answers
+	ID    string   `json:"id,omitempty"`    // edit, del: the message
+	Upto  string   `json:"upto,omitempty"`  // read: the newest message of the other person read
+	At    string   `json:"at,omitempty"`    // read: that message's time (RFC 3339), to order by
+	File  *fileRef `json:"file,omitempty"`  // msg: an attachment or voice message (text may then be empty)
+	Call  *callOp  `json:"call,omitempty"`  // call, call_ans, call_end, call_upd (calls.go)
 }
 
 // message is a folded "msg". Edits and deletes are kept apart and applied when viewed, so the
@@ -30,6 +34,7 @@ type message struct {
 	pos             uint64
 	time            time.Time
 	text            string
+	file            *fileRef
 }
 
 type edit struct {
@@ -54,6 +59,7 @@ type convo struct {
 	deleted    map[string]bool
 	reads      map[string]marker // reader person -> their receipt
 	unreadable int               // envelopes this device cannot open
+	calls      map[string]*callRec
 }
 
 func (a *App) convoLocked(peer string) *convo {
@@ -68,6 +74,44 @@ func (a *App) convoLocked(peer string) *convo {
 
 func validText(s string) bool {
 	return strings.TrimSpace(s) != "" && len(s) <= MaxText && utf8.ValidString(s)
+}
+
+// validMsg checks a "msg" op: text, a file, or a file with a caption.
+func validMsg(o op) bool {
+	if o.File == nil {
+		return validText(o.Text)
+	}
+	return o.File.valid() && (o.Text == "" || validText(o.Text))
+}
+
+// fileLabel is how a message's file reads where there is no room to show it.
+func fileLabel(f *fileRef) string {
+	if f.Kind == "voice" {
+		return "Voice message (" + duration(f.Dur) + ")"
+	}
+	switch t := baseMime(f.Mime); {
+	case inlineTypes[t] && strings.HasPrefix(t, "image/"):
+		return "Photo: " + f.Name
+	case inlineTypes[t] && strings.HasPrefix(t, "video/"):
+		return "Video: " + f.Name
+	}
+	return "File: " + f.Name
+}
+
+// duration is m:ss for a length in milliseconds.
+func duration(ms int64) string {
+	s := ms / 1000 // whole seconds, as the player shows them
+	return strconv.FormatInt(s/60, 10) + ":" + fmt.Sprintf("%02d", s%60)
+}
+
+func alertText(m *message) string {
+	if m.file == nil {
+		return m.text
+	}
+	if m.text != "" {
+		return fileLabel(m.file) + ": " + m.text
+	}
+	return fileLabel(m.file)
 }
 
 // foldDM opens one entry of a dm feed owned by owner and folds its op. It returns a notice to
@@ -94,16 +138,16 @@ func (a *App) foldDM(addr, owner, peer string, e sol.Entry) *notice {
 	}
 	switch o.T {
 	case "msg":
-		if !validText(o.Text) || (o.Reply != "" && !idRe.MatchString(o.Reply)) {
+		if !validMsg(o) || (o.Reply != "" && !idRe.MatchString(o.Reply)) {
 			return nil
 		}
-		m := &message{id: env.ID, from: owner, feed: addr, pos: e.Pos, reply: o.Reply, time: e.Time, text: o.Text}
+		m := &message{id: env.ID, from: owner, feed: addr, pos: e.Pos, reply: o.Reply, time: e.Time, text: o.Text, file: o.File}
 		c.msgs[k] = m
 		if owner != peer || !a.live || c.deleted[k] || !a.unreadMsgLocked(c, m) {
 			return nil
 		}
 		if a.cfg.Notify != nil {
-			return &notice{peer: peer, alert: &Alert{Peer: peer, Name: a.nameLocked(peer), ID: m.id, Text: m.text, Time: m.time}}
+			return &notice{peer: peer, alert: &Alert{Peer: peer, Name: a.nameLocked(peer), ID: m.id, Text: alertText(m), Time: m.time}}
 		}
 		if !a.notified[peer] {
 			a.notified[peer] = true
@@ -121,6 +165,11 @@ func (a *App) foldDM(addr, owner, peer string, e sol.Entry) *notice {
 		if idRe.MatchString(o.ID) {
 			c.deleted[owner+"/"+o.ID] = true
 		}
+	case "call", "call_ans", "call_end", "call_upd":
+		if !validCallOp(o.T, o.Call) {
+			return nil
+		}
+		return a.foldCall(c, owner, e.Device, e.Time, o.T, o.Call)
 	case "read":
 		at, err := time.Parse(time.RFC3339Nano, o.At)
 		if err != nil || !idRe.MatchString(o.Upto) {
@@ -148,6 +197,8 @@ type Message struct {
 	Reply    string    `json:"reply,omitempty"`
 	Edited   bool      `json:"edited,omitempty"`
 	Deleted  bool      `json:"deleted,omitempty"`
+	File     *File     `json:"file,omitempty"`
+	Call     *CallInfo `json:"call,omitempty"`
 }
 
 // before orders messages by time, then sender, then id: the same order on every device.
@@ -170,11 +221,15 @@ func (a *App) messagesLocked(c *convo) []Message {
 		if ed, ok := c.edits[k]; ok {
 			v.Text, v.Edited = ed.text, true
 		}
+		if m.file != nil {
+			v.File = viewFile(c.peer, m.from, m.id, m.file)
+		}
 		if c.deleted[k] {
-			v.Text, v.Edited, v.Deleted = "", false, true
+			v.Text, v.Edited, v.Deleted, v.File = "", false, true, nil
 		}
 		out = append(out, v)
 	}
+	out = append(out, a.callMessagesLocked(c, func(id string) bool { return a.liveCall(id) != nil })...)
 	sort.Slice(out, func(i, j int) bool {
 		return before(out[i].Time, out[i].From, out[i].ID, out[j].Time, out[j].From, out[j].ID)
 	})

@@ -56,6 +56,7 @@ func main() {
 		}
 		return
 	}
+	cfg.NoStreams = true // Sol cannot dial an app it did not start (calls: the other device dials)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		log.Fatal(err)

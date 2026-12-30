@@ -56,6 +56,7 @@ func run(ctx context.Context, aliceAddr, bobAddr string) error {
 		c := p.Devices[0].Client(raychat.AppID)
 		app := raychat.New(c, raychat.Config{Logf: log.Printf})
 		p.Install(m, app.Handler())
+		p.OnDial(raychat.AppID, app.ServeStream) // calls: the other backend reaches this one over a Sol stream
 		if err := app.Start(ctx); err != nil {
 			return err
 		}

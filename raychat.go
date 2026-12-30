@@ -72,6 +72,9 @@ type Config struct {
 	// Read, when set, is called when a conversation was read, here or on another of my devices,
 	// so its notification can go away.
 	Read func(peer string)
+	// NoStreams says this instance cannot accept Sol streams (external mode: Sol cannot dial an
+	// app it did not start). A call then needs the other device to accept the stream.
+	NoStreams bool
 	// Avatar optionally overrides same-origin avatar URLs for dev and test fixtures.
 	// Production resolves hashes from the Sol directory over the existing people scope.
 	Avatar func(person string) string
@@ -79,11 +82,19 @@ type Config struct {
 
 // Alert is a new message for Config.Notify.
 type Alert struct {
-	Peer string    `json:"peer"`
-	Name string    `json:"name"`
-	ID   string    `json:"id"`
-	Text string    `json:"text"`
-	Time time.Time `json:"time"`
+	// Kind is "" for a message, "call" for a call starting to ring here, "call_gone" when it
+	// stops ringing (answered, declined or missed: Missed says which).
+	Kind   string    `json:"kind,omitempty"`
+	Peer   string    `json:"peer"`
+	Name   string    `json:"name"`
+	ID     string    `json:"id"`
+	Text   string    `json:"text"`
+	Time   time.Time `json:"time"`
+	Video  bool      `json:"video,omitempty"`
+	Missed bool      `json:"missed,omitempty"`
+	// CanAnswer, for "call": this device can carry the call (false for a call between two
+	// phones, which Sol cannot connect yet; the phone then says to answer on a computer).
+	CanAnswer bool `json:"can_answer,omitempty"`
 }
 
 // devKey is one device's published public key.
@@ -112,7 +123,13 @@ type App struct {
 	names    map[string]string            // person -> display name
 	shared   map[string]bool              // peers whose dm feed this run already shared with them
 	notified map[string]bool              // peers with an unread notice already posted
+	ctx      context.Context              // Start's, for work that is not a reply (a ring timing out)
 	live     bool                         // past the first sync: new messages notify
+
+	uploads uploads // files put by the UI, waiting for raychat.send
+
+	callMu sync.Mutex
+	calls  map[string]*liveCall // calls this device takes part in, by id
 
 	resubscribeWait time.Duration // pause between attempts to follow events again
 
@@ -179,6 +196,7 @@ func (a *App) Start(ctx context.Context) error {
 		return err
 	}
 	ctx, a.cancel = context.WithCancel(ctx)
+	a.ctx = ctx
 	// Subscribe before the first read so nothing slips between them.
 	ev, err := a.api.Events(ctx, sol.EventOptions{People: true})
 	if err != nil {
@@ -446,6 +464,7 @@ type notice struct {
 	peer  string
 	alert *Alert
 	read  bool
+	call  *Alert // a call ringing or missed, for the Sol inbox (no Notify)
 }
 
 // pull reads and folds the new entries of one feed.
@@ -500,6 +519,12 @@ func (a *App) tell(ctx context.Context, notices []notice) {
 			}
 		case n.alert != nil:
 			a.cfg.Notify(*n.alert)
+		case n.call != nil:
+			// The Sol inbox is outside the encrypted conversation.
+			title := "Raychat activity from " + n.call.Name
+			if _, err := a.api.PostInbox(ctx, sol.InboxPost{Kind: "notice", Title: title, Body: "Open Raychat for details.", To: "self"}); err != nil {
+				a.logf("raychat: inbox: %v", err)
+			}
 		default:
 			a.notify(ctx, n.peer)
 		}
@@ -572,7 +597,7 @@ func (a *App) catchUpAlerts() {
 				if !afterAlertCheckpoint(m, saved.Positions, saved.Upto) {
 					covered = true
 				} else if a.cfg.Notify != nil {
-					alerts = append(alerts, Alert{Peer: peer, Name: a.nameLocked(peer), ID: m.id, Text: m.text, Time: m.time})
+					alerts = append(alerts, Alert{Peer: peer, Name: a.nameLocked(peer), ID: m.id, Text: alertText(m), Time: m.time})
 				} else {
 					fresh = true
 				}
