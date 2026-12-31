@@ -3,6 +3,7 @@
 ## Headless media checks
 
 - [x] Supply synthetic media devices and audio output in the disposable Firefox app suite profile. Keep the full browser suite mandatory for signing.
+- [x] Allow the sequential call scenarios to report individual failures before the overall browser process deadline.
 - [ ] Verify calls on physical devices over real networks.
 
 ## Sol 0.3.39 update binding

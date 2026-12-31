@@ -159,10 +159,15 @@ func runSuite(bin, addr, suite string, results chan string) (string, error) {
 		return "", err
 	}
 	defer os.RemoveAll(profile)
+	budget := time.Minute
 	// The app suite records, plays back and exchanges media over WebRTC.
 	// Give only its disposable headless Firefox profile synthetic devices
 	// and an audio sink. Keep real peer connections and RTP assertions.
 	if filepath.Base(suite) == "apptest" {
+		// The sequential voice, video and Android answer scenarios can use
+		// more than a minute in total. Let testing.js report each failure
+		// without changing any per-operation deadline.
+		budget = 3 * time.Minute
 		const prefs = `user_pref("media.navigator.streams.fake", true);
 user_pref("media.navigator.permission.disabled", true);
 user_pref("media.autoplay.default", 0);
@@ -173,7 +178,7 @@ user_pref("media.peerconnection.ice.loopback", true);
 			return "", err
 		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), budget)
 	defer cancel()
 	url := "http://" + addr + "/" + suite + "/index.html"
 	if filepath.Base(suite) == "apptest" {
@@ -189,7 +194,7 @@ user_pref("media.peerconnection.ice.loopback", true);
 	case r := <-results:
 		return r, nil
 	case <-ctx.Done():
-		return "", fmt.Errorf("no result within 60s")
+		return "", fmt.Errorf("no result within %s", budget)
 	}
 }
 
