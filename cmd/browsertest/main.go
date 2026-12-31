@@ -155,7 +155,7 @@ func run(args []string) error {
 
 func runSuite(bin, addr, suite string, results chan string) (string, error) {
 	// Ubuntu's Firefox snap sees a private /tmp. Use a non-hidden home
-	// directory so the browser reads the same user.js that we write.
+	// directory so the browser reads the same profile that we write.
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", err
@@ -180,7 +180,9 @@ user_pref("media.autoplay.default", 0);
 user_pref("media.cubeb.force_mock_context", true);
 user_pref("media.peerconnection.ice.loopback", true);
 `
-		if err := os.WriteFile(filepath.Join(profile, "user.js"), []byte(prefs), 0600); err != nil {
+		// Sol's test-firefox.sh writes user.js at launch to isolate network
+		// traffic. Firefox loads prefs.js first, then applies those overrides.
+		if err := os.WriteFile(filepath.Join(profile, "prefs.js"), []byte(prefs), 0600); err != nil {
 			return "", err
 		}
 	}

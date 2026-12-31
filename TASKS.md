@@ -5,6 +5,7 @@
 - [x] Supply synthetic media devices and audio output in the disposable Firefox app suite profile. Keep the full browser suite mandatory for signing.
 - [x] Allow the sequential call scenarios to report individual failures before the overall browser process deadline.
 - [x] Place the disposable profile in the runner home directory so a confined Firefox can read its media preferences.
+- [x] Keep media preferences in prefs.js so the pinned Sol launcher can write its network isolation rules to user.js independently.
 - [ ] Verify calls on physical devices over real networks.
 
 ## Sol 0.3.39 update binding
