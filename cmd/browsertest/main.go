@@ -154,7 +154,13 @@ func run(args []string) error {
 }
 
 func runSuite(bin, addr, suite string, results chan string) (string, error) {
-	profile, err := os.MkdirTemp("", "browsertest-")
+	// Ubuntu's Firefox snap sees a private /tmp. Use a non-hidden home
+	// directory so the browser reads the same user.js that we write.
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	profile, err := os.MkdirTemp(home, "browsertest-")
 	if err != nil {
 		return "", err
 	}
