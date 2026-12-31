@@ -1,5 +1,10 @@
 # TASKS.md
 
+## Headless media checks
+
+- [x] Supply synthetic media devices and audio output in the disposable Firefox app suite profile. Keep the full browser suite mandatory for signing.
+- [ ] Verify calls on physical devices over real networks.
+
 ## Sol 0.3.39 update binding
 
 - [x] Declare the original publisher and GitHub repository in the desktop bundle and signed APK CONNECT manifest. Preserve the real package, original signing certificate and separate scope lists. Keep debug builds unbound.

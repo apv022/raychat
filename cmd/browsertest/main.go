@@ -159,6 +159,20 @@ func runSuite(bin, addr, suite string, results chan string) (string, error) {
 		return "", err
 	}
 	defer os.RemoveAll(profile)
+	// The app suite records, plays back and exchanges media over WebRTC.
+	// Give only its disposable headless Firefox profile synthetic devices
+	// and an audio sink. Keep real peer connections and RTP assertions.
+	if filepath.Base(suite) == "apptest" {
+		const prefs = `user_pref("media.navigator.streams.fake", true);
+user_pref("media.navigator.permission.disabled", true);
+user_pref("media.autoplay.default", 0);
+user_pref("media.cubeb.force_mock_context", true);
+user_pref("media.peerconnection.ice.loopback", true);
+`
+		if err := os.WriteFile(filepath.Join(profile, "user.js"), []byte(prefs), 0600); err != nil {
+			return "", err
+		}
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	url := "http://" + addr + "/" + suite + "/index.html"
